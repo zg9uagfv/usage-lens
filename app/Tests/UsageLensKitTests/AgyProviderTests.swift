@@ -1023,4 +1023,211 @@ final class AgyProviderTests: XCTestCase {
         XCTAssertEqual(store.readQueries.count, 2)
         XCTAssertEqual(transport.calls.count, callsBeforeIsolated)
     }
+
+    func testAgyMirrorsExternalKeychainToAppOwnedStoreAndSurvivesExternalReset() async throws {
+        let tempHome = FileManager.default.temporaryDirectory
+            .appendingPathComponent("usage-lens-agy-mirror-\(UUID().uuidString)", isDirectory: true)
+        let isolatedHome = FileManager.default.temporaryDirectory
+            .appendingPathComponent("usage-lens-agy-mirror-isolated-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempHome, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: isolatedHome, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: tempHome)
+            try? FileManager.default.removeItem(at: isolatedHome)
+        }
+
+        let baseNow = Date(timeIntervalSince1970: 1_763_800_000)
+        let expiryISO = ISO8601DateFormatter().string(from: baseNow.addingTimeInterval(3600))
+        let reset5h = ISO8601DateFormatter().string(from: baseNow.addingTimeInterval(7200))
+        let reset7d = ISO8601DateFormatter().string(from: baseNow.addingTimeInterval(5 * 86_400))
+
+        func quotaSuccessResponses() -> [Result<NativeHTTPResponse, Error>] {
+            [
+                jsonResponse(["cloudaicompanionProject": "proj-mirror-1", "paidTier": ["name": "Pro"]], url: AgyNativeProbe.loadCodeAssistURL),
+                jsonResponse(["groups": [["buckets": [
+                    ["window": "5h", "remainingFraction": 0.70, "resetTime": reset5h],
+                    ["window": "weekly", "remainingFraction": 0.85, "resetTime": reset7d],
+                ]]]], url: AgyNativeProbe.retrieveQuotaSummaryURL),
+                jsonResponse(["buckets": []], url: AgyNativeProbe.retrieveQuotaURL),
+            ]
+        }
+
+        let initialPayload = makeKeyringPayload(
+            accessToken: fakeToken,
+            refreshToken: fakeRefresh,
+            expiry: expiryISO,
+            email: fakeEmail,
+            clientID: fakeClientID
+        )
+        let externalStore = InMemoryAgyKeychainStore(initialPayload: initialPayload)
+        let appStore = InMemoryAgyAppOwnedKeychainStorage()
+        let env = ["HOME": tempHome.path]
+
+        // 1. Initial read from external ("gemini", "antigravity") mirrors to InMemoryAgyAppOwnedKeychainStorage
+        let transport1 = MockNativeHTTPTransport(responses: quotaSuccessResponses())
+        let probe1 = AgyNativeProbe(
+            transport: transport1,
+            keychain: externalStore,
+            appOwnedKeychain: appStore,
+            realUserHomeOverride: tempHome
+        )
+        let r1 = await probe1.run(environment: env, now: baseNow)
+        XCTAssertNil(r1.failure, r1.failure ?? "")
+        XCTAssertEqual(r1.envelope?.windows.count, 2)
+        XCTAssertEqual(externalStore.readQueries.count, 1)
+        XCTAssertEqual(externalStore.writeCalls.count, 0)
+        XCTAssertEqual(appStore.saveCount, 1)
+        XCTAssertEqual(appStore.loadData(), Data(initialPayload.utf8))
+        XCTAssertEqual(transport1.calls[0].headers["Authorization"], "Bearer \(fakeToken)")
+
+        // 2. New AgyNativeProbe instance (simulating app restart, empty RAM cache) with external returning .denied
+        //    still succeeds via appOwnedKeychain with 0 external Keychain reads.
+        let deniedExternal = MockAgyKeychainReader(result: .denied)
+        let transport2 = MockNativeHTTPTransport(
+            responses:
+                quotaSuccessResponses()
+                // 3. Proactive OAuth refresh persists updated token to appOwnedKeychain with 0 external writes
+                + [jsonResponse(["access_token": fakeNewToken, "expires_in": 3600], url: AgyNativeProbe.oauthTokenURL)]
+                + quotaSuccessResponses()
+                // 4. HTTP 403 evicts appOwnedKeychain so next run falls back to external Keychain
+                + [jsonResponse(["error": "forbidden"], url: AgyNativeProbe.loadCodeAssistURL, status: 403)]
+        )
+        let probe2 = AgyNativeProbe(
+            transport: transport2,
+            keychain: deniedExternal,
+            keychainWriter: externalStore,
+            appOwnedKeychain: appStore,
+            realUserHomeOverride: tempHome
+        )
+        let r2 = await probe2.run(environment: env, now: baseNow.addingTimeInterval(60))
+        XCTAssertNil(r2.failure, r2.failure ?? "")
+        XCTAssertEqual(r2.envelope?.windows.count, 2)
+        XCTAssertEqual(deniedExternal.queries.count, 0)
+        XCTAssertEqual(transport2.calls[0].headers["Authorization"], "Bearer \(fakeToken)")
+
+        // 3. Proactive OAuth refresh persists updated token to appOwnedKeychain with 0 writes to external ("gemini", "antigravity")
+        let expiredNow = baseNow.addingTimeInterval(3700)
+        let r3 = await probe2.run(environment: env, now: expiredNow)
+        XCTAssertNil(r3.failure, r3.failure ?? "")
+        XCTAssertEqual(r3.envelope?.windows.count, 2)
+        XCTAssertEqual(deniedExternal.queries.count, 0)
+        XCTAssertEqual(externalStore.writeCalls.count, 0)
+        XCTAssertEqual(appStore.saveCount, 2)
+        XCTAssertEqual(transport2.calls[3].url, AgyNativeProbe.oauthTokenURL)
+        XCTAssertEqual(transport2.calls[4].headers["Authorization"], "Bearer \(fakeNewToken)")
+        let refreshedStoredRaw = try XCTUnwrap(appStore.loadData().flatMap { String(data: $0, encoding: .utf8) })
+        XCTAssertNotEqual(refreshedStoredRaw, initialPayload)
+
+        // Verify a third restarted probe reads the refreshed token directly from appOwnedKeychain
+        let transport3 = MockNativeHTTPTransport(responses: quotaSuccessResponses())
+        let probe3 = AgyNativeProbe(
+            transport: transport3,
+            keychain: deniedExternal,
+            appOwnedKeychain: appStore,
+            realUserHomeOverride: tempHome
+        )
+        let r3Restart = await probe3.run(environment: env, now: expiredNow.addingTimeInterval(30))
+        XCTAssertNil(r3Restart.failure, r3Restart.failure ?? "")
+        XCTAssertEqual(deniedExternal.queries.count, 0)
+        XCTAssertEqual(transport3.calls[0].headers["Authorization"], "Bearer \(fakeNewToken)")
+
+        // 4. HTTP 403 evicts appOwnedKeychain (loadData() == nil) so next run falls back to external Keychain
+        let r4 = await probe2.run(environment: env, now: expiredNow.addingTimeInterval(60))
+        XCTAssertNotNil(r4.failure)
+        XCTAssertTrue(r4.failure?.contains("HTTP 403") ?? false)
+        XCTAssertNil(appStore.loadData())
+        XCTAssertEqual(appStore.deleteCount, 1)
+
+        // Next run falls back to external Keychain (deniedExternal -> denied warning, 1 external read)
+        let r5 = await probe2.run(environment: env, now: expiredNow.addingTimeInterval(120))
+        XCTAssertNil(r5.failure)
+        XCTAssertEqual(deniedExternal.queries.count, 1)
+        XCTAssertTrue(r5.warnings.contains(AgyNativeProbe.authKeychainDeniedWarning))
+
+        // 5. Isolated HOME never reads appOwnedKeychain
+        try appStore.saveData(Data(initialPayload.utf8))
+        let loadsBeforeIsolated = appStore.loadCount
+        let callsBeforeIsolated = transport2.calls.count
+        let isolatedReport = await probe2.run(environment: ["HOME": isolatedHome.path], now: expiredNow.addingTimeInterval(180))
+        XCTAssertNil(isolatedReport.failure)
+        XCTAssertTrue(isolatedReport.warnings.contains { $0.contains("隔离主目录环境") })
+        XCTAssertEqual(appStore.loadCount, loadsBeforeIsolated)
+        XCTAssertEqual(deniedExternal.queries.count, 1)
+        XCTAssertEqual(transport2.calls.count, callsBeforeIsolated)
+    }
+
+    func testAgyAppOwnedMirrorSurvivesTransientRefreshFailureAndEvictsOnInvalidGrant() async throws {
+        let tempHome = FileManager.default.temporaryDirectory
+            .appendingPathComponent("usage-lens-agy-transient-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempHome, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempHome) }
+
+        let now = Date(timeIntervalSince1970: 1_763_800_000)
+        let expiredPayload = String(
+            decoding: try JSONSerialization.data(withJSONObject: [
+                "access_token": fakeToken,
+                "refresh_token": fakeRefresh,
+                "expiry_date": Int64((now.timeIntervalSince1970 - 30) * 1000),
+                "client_id": fakeClientID,
+                "email": fakeEmail,
+            ]),
+            as: UTF8.self
+        )
+        let appStore = InMemoryAgyAppOwnedKeychainStorage(initialData: Data(expiredPayload.utf8))
+        let deniedExternal = MockAgyKeychainReader(result: .denied)
+        let reset5h = ISO8601DateFormatter().string(from: now.addingTimeInterval(7200))
+        let reset7d = ISO8601DateFormatter().string(from: now.addingTimeInterval(5 * 86_400))
+        let quotaResponses: [Result<NativeHTTPResponse, Error>] = [
+            jsonResponse(["cloudaicompanionProject": "proj-transient-1", "paidTier": ["name": "Pro"]], url: AgyNativeProbe.loadCodeAssistURL),
+            jsonResponse(["groups": [["buckets": [
+                ["window": "5h", "remainingFraction": 0.70, "resetTime": reset5h],
+                ["window": "weekly", "remainingFraction": 0.85, "resetTime": reset7d],
+            ]]]], url: AgyNativeProbe.retrieveQuotaSummaryURL),
+            jsonResponse(["buckets": []], url: AgyNativeProbe.retrieveQuotaURL),
+        ]
+        let transport = MockNativeHTTPTransport(responses: [
+            // 1. Transient timeout
+            .failure(NativeHTTPError.timedOut),
+            // 2. Transient HTTP 503
+            jsonResponse(["error": "temporarily_unavailable"], url: AgyNativeProbe.oauthTokenURL, status: 503),
+            // 3. Recovery succeeds after network returns
+            jsonResponse(["access_token": fakeNewToken, "expires_in": 3600], url: AgyNativeProbe.oauthTokenURL),
+        ] + quotaResponses + [
+            // 4. Permanent HTTP 400 invalid_grant later
+            jsonResponse(["error": "invalid_grant"], url: AgyNativeProbe.oauthTokenURL, status: 400),
+        ])
+
+        let probe = AgyNativeProbe(
+            transport: transport,
+            keychain: deniedExternal,
+            appOwnedKeychain: appStore,
+            realUserHomeOverride: tempHome
+        )
+        let env = ["HOME": tempHome.path]
+
+        // 1. Timeout must NOT delete appOwnedKeychain
+        let rTimeout = await probe.run(environment: env, now: now)
+        XCTAssertNotNil(rTimeout.failure)
+        XCTAssertNotNil(appStore.loadData())
+        XCTAssertEqual(appStore.deleteCount, 0)
+
+        // 2. HTTP 503 must NOT delete appOwnedKeychain
+        let r503 = await probe.run(environment: env, now: now.addingTimeInterval(30))
+        XCTAssertNotNil(r503.failure)
+        XCTAssertNotNil(appStore.loadData())
+        XCTAssertEqual(appStore.deleteCount, 0)
+
+        // 3. Network recovers -> succeeds using preserved appOwnedKeychain without touching external Keychain
+        let rRecovered = await probe.run(environment: env, now: now.addingTimeInterval(60))
+        XCTAssertNil(rRecovered.failure, rRecovered.failure ?? "")
+        XCTAssertEqual(rRecovered.envelope?.windows.count, 2)
+        XCTAssertEqual(deniedExternal.queries.count, 0)
+        XCTAssertEqual(appStore.deleteCount, 0)
+
+        // 4. Later expiry hits HTTP 400 invalid_grant -> evicts appOwnedKeychain
+        let rInvalidGrant = await probe.run(environment: env, now: now.addingTimeInterval(3720))
+        XCTAssertNotNil(rInvalidGrant.failure)
+        XCTAssertNil(appStore.loadData())
+        XCTAssertEqual(appStore.deleteCount, 1)
+    }
 }

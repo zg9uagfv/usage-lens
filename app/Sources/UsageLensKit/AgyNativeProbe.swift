@@ -361,6 +361,7 @@ public struct AgyNativeProbe: Sendable {
         case env
         case localFile
         case keychain
+        case appOwnedKeychain
     }
 
     private struct KeychainPayloadEnvelope: Sendable {
@@ -418,6 +419,7 @@ public struct AgyNativeProbe: Sendable {
     private let transport: any NativeHTTPTransport
     private let keychain: any AgyKeychainReading
     private let keychainWriter: (any AgyKeychainWriting)?
+    private let appOwnedKeychain: (any AgyAppOwnedKeychainStorage)?
     private let realUserHomeOverride: URL?
     private let maxScanBytes: Int
     private let keychainTimeoutSeconds: TimeInterval
@@ -428,6 +430,7 @@ public struct AgyNativeProbe: Sendable {
         transport: any NativeHTTPTransport = PinnedURLSessionTransport(),
         keychain: any AgyKeychainReading = SystemAgyKeychainReader(),
         keychainWriter: (any AgyKeychainWriting)? = nil,
+        appOwnedKeychain: (any AgyAppOwnedKeychainStorage)? = nil,
         realUserHomeOverride: URL? = nil,
         maxScanBytes: Int = NativeProbeSupport.maxScanBytes,
         keychainTimeoutSeconds: TimeInterval = AgyNativeProbe.defaultKeychainTimeoutSeconds
@@ -435,6 +438,7 @@ public struct AgyNativeProbe: Sendable {
         self.transport = transport
         self.keychain = keychain
         self.keychainWriter = keychainWriter ?? (keychain as? any AgyKeychainWriting)
+        self.appOwnedKeychain = appOwnedKeychain ?? (keychain is SystemAgyKeychainReader ? SystemAgyAppOwnedKeychainStorage() : nil)
         self.realUserHomeOverride = realUserHomeOverride
         self.maxScanBytes = maxScanBytes
         self.keychainTimeoutSeconds = keychainTimeoutSeconds.isFinite
@@ -568,9 +572,7 @@ public struct AgyNativeProbe: Sendable {
         }
 
         guard var currentToken = accessToken else {
-            if creds.origin == .keychain {
-                credentialCache.clear()
-            }
+            evictCachedCredentials(for: creds.origin)
             return failReport("本机 AGY 登录态已过期，请先运行 agy 重新登录后刷新")
         }
 
@@ -592,14 +594,14 @@ public struct AgyNativeProbe: Sendable {
                     currentToken = newToken
                     refreshedOnce = true
                     let (retryData, retryErr, retryStatus) = await postJSON(url: url, accessToken: currentToken, bodyObj: bodyObj, source: source)
-                    if creds.origin == .keychain, let retryStatus, [401, 403].contains(retryStatus) {
-                        credentialCache.clear()
+                    if let retryStatus, [401, 403].contains(retryStatus) {
+                        evictCachedCredentials(for: creds.origin)
                     }
                     return (retryData, retryErr, false)
                 }
             }
-            if creds.origin == .keychain, let status, [401, 403].contains(status) {
-                credentialCache.clear()
+            if let status, [401, 403].contains(status) {
+                evictCachedCredentials(for: creds.origin)
             }
             return (data, err, false)
         }
@@ -854,9 +856,28 @@ public struct AgyNativeProbe: Sendable {
         if !allowInteractiveKeychain, var cached = credentialCache.get(forHomePath: home.path) {
             cached.email = prefix.envEmail ?? cached.email
             cached.projectID = prefix.envProject
+            let cachedSource = cached.origin == .appOwnedKeychain ? "app_keychain" : "keychain"
             var attempts = prefix.attempts
-            attempts.append(AgySourceAttempt(source: "keychain", outcome: "available"))
-            return (cached, AgyCredentialDiscovery(attempts: attempts, outcome: "available", selectedSource: "keychain"))
+            attempts.append(AgySourceAttempt(source: cachedSource, outcome: "available"))
+            return (cached, AgyCredentialDiscovery(attempts: attempts, outcome: "available", selectedSource: cachedSource))
+        }
+
+        if !allowInteractiveKeychain,
+           let appStore = appOwnedKeychain,
+           let data = appStore.loadData(),
+           let rawText = String(data: data, encoding: .utf8),
+           var appCreds = decodeKeyringPayload(rawText, environment: environment, origin: .appOwnedKeychain) {
+            appCreds.email = prefix.envEmail ?? appCreds.email
+            appCreds.projectID = prefix.envProject
+            credentialCache.set(appCreds, forHomePath: home.path)
+            return (
+                appCreds,
+                AgyCredentialDiscovery(
+                    attempts: prefix.attempts + [AgySourceAttempt(source: "app_keychain", outcome: "available")],
+                    outcome: "available",
+                    selectedSource: "app_keychain"
+                )
+            )
         }
 
         let readResult = await readKeychainBoundedAsync(
@@ -872,8 +893,15 @@ public struct AgyNativeProbe: Sendable {
             envProject: prefix.envProject,
             environment: environment
         )
-        if let kc = resolved.0, kc.origin == .keychain {
+        if var kc = resolved.0, kc.origin == .keychain {
+            if let appStore = appOwnedKeychain, case .payload(let raw) = readResult {
+                do {
+                    try appStore.saveData(Data(raw.utf8))
+                    kc.origin = .appOwnedKeychain
+                } catch {}
+            }
             credentialCache.set(kc, forHomePath: home.path)
+            return (kc, resolved.1)
         }
         return resolved
     }
@@ -1070,7 +1098,7 @@ public struct AgyNativeProbe: Sendable {
             ?? NativeProbeSupport.nonEmptyTrimmed(tokenObj["client_secret"])
             ?? NativeProbeSupport.nonEmptyTrimmed(environment["AGY_OAUTH_CLIENT_SECRET"])
 
-        let envelope: KeychainPayloadEnvelope? = origin == .keychain
+        let envelope: KeychainPayloadEnvelope? = (origin == .keychain || origin == .appOwnedKeychain)
             ? KeychainPayloadEnvelope(wrappedWithGoKeyringBase64: wrappedWithBase64, rawJSONData: jsonData)
             : nil
 
@@ -1277,29 +1305,38 @@ public struct AgyNativeProbe: Sendable {
         )
     }
 
+    private func evictCachedCredentials(for origin: CredentialOrigin) {
+        switch origin {
+        case .keychain:
+            credentialCache.clear()
+        case .appOwnedKeychain:
+            credentialCache.clear()
+            try? appOwnedKeychain?.deleteData()
+        case .env, .localFile:
+            break
+        }
+    }
+
     private func refreshAndPersistAccessToken(
         creds: Credentials,
         environment: [String: String],
         homePath: String,
         now: Date
     ) async -> (RefreshedOAuthToken?, String?) {
-        let (refreshed, refreshErr) = await refreshAccessToken(creds: creds, now: now)
+        let (refreshed, refreshErr, isAuthRejection) = await refreshAccessToken(creds: creds, now: now)
         if let refreshErr {
-            if creds.origin == .keychain {
-                credentialCache.clear()
+            if isAuthRejection {
+                evictCachedCredentials(for: creds.origin)
             }
             return (nil, refreshErr)
         }
         guard let refreshed else {
-            if creds.origin == .keychain {
-                credentialCache.clear()
-            }
             return (nil, "刷新本机 AGY 登录态失败：接口未返回有效访问令牌")
         }
 
-        // 仅当凭据来自精确钥匙串条目 `(gemini, antigravity)` 时才执行原子原位写回；
+        // 仅当凭据来自 App 自有钥匙串或精确外部钥匙串条目 `(gemini, antigravity)` 时才写回钥匙串；
         // 本地 auth.json / $AGY_AUTH_FILE / 环境变量覆盖绝不写盘、绝不写入钥匙串。
-        guard creds.origin == .keychain else {
+        guard creds.origin == .keychain || creds.origin == .appOwnedKeychain else {
             return (refreshed, nil)
         }
         if Task.isCancelled {
@@ -1312,8 +1349,28 @@ public struct AgyNativeProbe: Sendable {
                   environment: environment,
                   now: now
               ) else {
-            credentialCache.clear()
+            evictCachedCredentials(for: creds.origin)
             return (nil, Self.keychainWriteRejectedError)
+        }
+
+        if creds.origin == .appOwnedKeychain {
+            guard let appStore = appOwnedKeychain else {
+                credentialCache.clear()
+                return (nil, Self.keychainWriteNonzeroError)
+            }
+            do {
+                try appStore.saveData(Data(updated.payload.utf8))
+                var updatedCreds = creds
+                updatedCreds.accessToken = refreshed.accessToken
+                updatedCreds.refreshToken = refreshed.refreshToken ?? creds.refreshToken
+                updatedCreds.expiryEpoch = refreshed.expiryEpoch
+                updatedCreds.keychainEnvelope = updated.envelope
+                credentialCache.set(updatedCreds, forHomePath: homePath)
+                return (refreshed, nil)
+            } catch {
+                credentialCache.clear()
+                return (nil, Self.keychainWriteNonzeroError)
+            }
         }
 
         let writeResult = await updateKeychainBoundedAsync(
@@ -1348,10 +1405,10 @@ public struct AgyNativeProbe: Sendable {
         }
     }
 
-    private func refreshAccessToken(creds: Credentials, now: Date) async -> (RefreshedOAuthToken?, String?) {
+    private func refreshAccessToken(creds: Credentials, now: Date) async -> (RefreshedOAuthToken?, String?, Bool) {
         guard let refreshToken = creds.refreshToken,
               let clientID = creds.clientID else {
-            return (nil, "本机 AGY 登录态已过期，请先运行 agy 重新登录后刷新")
+            return (nil, "本机 AGY 登录态已过期，请先运行 agy 重新登录后刷新", true)
         }
         var fields: [(String, String)] = [
             ("grant_type", "refresh_token"),
@@ -1373,16 +1430,20 @@ public struct AgyNativeProbe: Sendable {
             expectedHost: Self.oauthTokenHost,
             maxBytes: NativeProbeSupport.httpMaxBytes
         )
-        let (data, err, _) = await executePinnedJSON(
+        let (data, err, status) = await executePinnedJSON(
             req,
             errorPrefix: "刷新本机 AGY 登录态失败：",
             httpErrorFormatter: { code in httpErrorReason(code: code, source: "local", oauth: true) }
         )
-        if let err { return (nil, err) }
-        guard let data else {
-            return (nil, "刷新本机 AGY 登录态失败：接口返回格式异常")
+        if let err {
+            let isAuthRejection = status.map { $0 == 400 || $0 == 401 || $0 == 403 } ?? false
+            return (nil, err, isAuthRejection)
         }
-        return parseAndVerifyRefreshResponse(data, now: now)
+        guard let data else {
+            return (nil, "刷新本机 AGY 登录态失败：接口返回格式异常", false)
+        }
+        let (parsed, parseErr) = parseAndVerifyRefreshResponse(data, now: now)
+        return (parsed, parseErr, false)
     }
 
     private func parseAndVerifyRefreshResponse(

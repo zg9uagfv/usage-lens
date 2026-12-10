@@ -22,7 +22,27 @@ cp "$BIN_DIR/UsageLens" "$OUT/Contents/MacOS/UsageLens"
 cp "$APP_DIR/Resources/Info.plist" "$OUT/Contents/Info.plist"
 cp "$APP_DIR"/../probes/*.py "$OUT/Contents/Resources/probes/"
 
-# ad-hoc 签名：本机自用足够，避免 Gatekeeper 对未签名 bundle 的打扰。
-/usr/bin/codesign --force --sign - "$OUT" >/dev/null 2>&1 || true
+# 证书优先签名：保持跨重建的稳定 designated requirement，使 App 自有钥匙串条目免重复授权；
+# 仅在未找到持久证书时兜底 ad-hoc（-）。
+SIGN_IDENTITY="${USAGE_LENS_CODESIGN_IDENTITY:-}"
+if [[ -z "$SIGN_IDENTITY" ]]; then
+  IDENTITIES="$(/usr/bin/security find-identity -v -p codesigning 2>/dev/null || true)"
+  for PREFIX in "Developer ID Application:" "Apple Development:" "UsageLens Local Signing"; do
+    MATCH="$(printf '%s\n' "$IDENTITIES" | sed -nE "s/^[[:space:]]*[0-9]+\)[[:space:]]+([0-9A-Fa-f]{40})[[:space:]]+\"${PREFIX}[^\"]*\".*/\1/p" | head -n 1 || true)"
+    if [[ -n "$MATCH" ]]; then
+      SIGN_IDENTITY="$MATCH"
+      break
+    fi
+  done
+fi
+if [[ -z "$SIGN_IDENTITY" ]]; then
+  SIGN_IDENTITY="-"
+fi
+
+if [[ "$SIGN_IDENTITY" == "-" ]]; then
+  /usr/bin/codesign --force --sign - "$OUT" >/dev/null 2>&1 || true
+else
+  /usr/bin/codesign --force --sign "$SIGN_IDENTITY" "$OUT" >&2
+fi
 
 echo "$OUT"

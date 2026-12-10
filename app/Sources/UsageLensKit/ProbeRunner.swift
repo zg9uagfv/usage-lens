@@ -131,6 +131,7 @@ public struct ProbeRunner: ProbeProviding {
         transport: any NativeHTTPTransport = PinnedURLSessionTransport(),
         agyKeychain: any AgyKeychainReading = SystemAgyKeychainReader(),
         agyKeychainWriter: (any AgyKeychainWriting)? = nil,
+        agyAppOwnedKeychain: (any AgyAppOwnedKeychainStorage)? = nil,
         realUserHomeOverride: URL? = nil,
         agyKeychainTimeout: TimeInterval = AgyNativeProbe.defaultKeychainTimeoutSeconds,
         deepSeekZstdBinaryOverride: String? = nil,
@@ -148,6 +149,7 @@ public struct ProbeRunner: ProbeProviding {
             transport: transport,
             keychain: agyKeychain,
             keychainWriter: agyKeychainWriter,
+            appOwnedKeychain: agyAppOwnedKeychain,
             realUserHomeOverride: realUserHomeOverride,
             keychainTimeoutSeconds: agyKeychainTimeout
         )

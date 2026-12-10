@@ -740,6 +740,7 @@ final class KeychainInteractionGuardTests: XCTestCase {
         let queries: [(String, [String: Any])] = [
             ("DeepSeekAPIKeyStore.buildReadQuery", DeepSeekAPIKeyStore.buildReadQuery()),
             ("SystemGeminiKeychainStorage.buildReadQuery", SystemGeminiKeychainStorage().buildReadQuery()),
+            ("SystemAgyAppOwnedKeychainStorage.buildReadQuery", SystemAgyAppOwnedKeychainStorage().buildReadQuery()),
             (
                 "SystemAgyKeychainReader.buildQuery",
                 SystemAgyKeychainReader.buildQuery(
