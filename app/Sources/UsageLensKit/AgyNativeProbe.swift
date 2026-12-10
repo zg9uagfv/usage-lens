@@ -468,6 +468,7 @@ public struct AgyNativeProbe: Sendable {
         let (maybeCreds, discovery) = await resolveCredentialsWithDiscoveryAsync(
             environment: environment,
             home: home,
+            now: now,
             allowInteractiveKeychain: allowInteractiveKeychain
         )
         if Task.isCancelled {
@@ -830,9 +831,17 @@ public struct AgyNativeProbe: Sendable {
         )
     }
 
+    private static func isExpiredWithoutSelfRefresh(_ creds: Credentials, now: Date) -> Bool {
+        let isExpired = creds.accessToken == nil
+            || (creds.expiryEpoch != nil && creds.expiryEpoch! <= now.timeIntervalSince1970 + Self.proactiveRefreshSkewSeconds)
+        let canSelfRefresh = creds.refreshToken != nil && creds.clientID != nil
+        return isExpired && !canSelfRefresh
+    }
+
     private func resolveCredentialsWithDiscoveryAsync(
         environment: [String: String],
         home: URL,
+        now: Date = Date(),
         allowInteractiveKeychain: Bool = false
     ) async -> (Credentials?, AgyCredentialDiscovery) {
         let prefix = resolveEnvAndFilePrefix(environment: environment, home: home)
@@ -853,7 +862,9 @@ public struct AgyNativeProbe: Sendable {
             return (nil, AgyCredentialDiscovery(attempts: attempts, outcome: outcome, detail: detail))
         }
 
-        if !allowInteractiveKeychain, var cached = credentialCache.get(forHomePath: home.path) {
+        if !allowInteractiveKeychain,
+           var cached = credentialCache.get(forHomePath: home.path),
+           !Self.isExpiredWithoutSelfRefresh(cached, now: now) {
             cached.email = prefix.envEmail ?? cached.email
             cached.projectID = prefix.envProject
             let cachedSource = cached.origin == .appOwnedKeychain ? "app_keychain" : "keychain"
@@ -866,7 +877,8 @@ public struct AgyNativeProbe: Sendable {
            let appStore = appOwnedKeychain,
            let data = appStore.loadData(),
            let rawText = String(data: data, encoding: .utf8),
-           var appCreds = decodeKeyringPayload(rawText, environment: environment, origin: .appOwnedKeychain) {
+           var appCreds = decodeKeyringPayload(rawText, environment: environment, origin: .appOwnedKeychain),
+           !Self.isExpiredWithoutSelfRefresh(appCreds, now: now) {
             appCreds.email = prefix.envEmail ?? appCreds.email
             appCreds.projectID = prefix.envProject
             credentialCache.set(appCreds, forHomePath: home.path)

@@ -1230,4 +1230,67 @@ final class AgyProviderTests: XCTestCase {
         XCTAssertNil(appStore.loadData())
         XCTAssertEqual(appStore.deleteCount, 1)
     }
+
+    func testAgyExpiredAppOwnedMirrorWithoutClientIDSilentlyRelaysFromExternalKeychain() async throws {
+        let tempHome = FileManager.default.temporaryDirectory
+            .appendingPathComponent("usage-lens-agy-relay-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempHome, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempHome) }
+
+        let now = Date(timeIntervalSince1970: 1_763_800_000)
+        let expiredMirroredPayload = makeKeyringPayload(
+            accessToken: fakeToken,
+            refreshToken: fakeRefresh,
+            expiry: ISO8601DateFormatter().string(from: now.addingTimeInterval(-30)),
+            email: fakeEmail,
+            clientID: nil
+        )
+        let freshExternalPayload = makeKeyringPayload(
+            accessToken: fakeNewToken,
+            refreshToken: fakeRefresh,
+            expiry: ISO8601DateFormatter().string(from: now.addingTimeInterval(3600)),
+            email: fakeEmail,
+            clientID: nil
+        )
+
+        let appStore = InMemoryAgyAppOwnedKeychainStorage(initialData: Data(expiredMirroredPayload.utf8))
+        let externalStore = InMemoryAgyKeychainStore(initialPayload: freshExternalPayload)
+        let reset5h = ISO8601DateFormatter().string(from: now.addingTimeInterval(7200))
+        let reset7d = ISO8601DateFormatter().string(from: now.addingTimeInterval(5 * 86_400))
+        func quotaResponses() -> [Result<NativeHTTPResponse, Error>] {
+            [
+                jsonResponse(["cloudaicompanionProject": "proj-relay-1", "paidTier": ["name": "Pro"]], url: AgyNativeProbe.loadCodeAssistURL),
+                jsonResponse(["groups": [["buckets": [
+                    ["window": "5h", "remainingFraction": 0.70, "resetTime": reset5h],
+                    ["window": "weekly", "remainingFraction": 0.85, "resetTime": reset7d],
+                ]]]], url: AgyNativeProbe.retrieveQuotaSummaryURL),
+                jsonResponse(["buckets": []], url: AgyNativeProbe.retrieveQuotaURL),
+            ]
+        }
+
+        let transport = MockNativeHTTPTransport(responses: quotaResponses() + quotaResponses())
+        let probe = AgyNativeProbe(
+            transport: transport,
+            keychain: externalStore,
+            keychainWriter: externalStore,
+            appOwnedKeychain: appStore,
+            realUserHomeOverride: tempHome
+        )
+        let env = ["HOME": tempHome.path]
+
+        // 1. Expired appOwnedKeychain without client_id silently falls back to external ("gemini", "antigravity") and updates mirror
+        let r1 = await probe.run(environment: env, now: now, allowInteractiveKeychain: false)
+        XCTAssertNil(r1.failure, r1.failure ?? "")
+        XCTAssertEqual(r1.envelope?.windows.count, 2)
+        XCTAssertEqual(externalStore.readQueries.count, 1)
+        XCTAssertEqual(appStore.saveCount, 1)
+        XCTAssertEqual(transport.calls[0].headers["Authorization"], "Bearer \(fakeNewToken)")
+
+        // 2. Subsequent background refresh reuses refreshed mirror/cache with 0 extra external Keychain reads
+        let r2 = await probe.run(environment: env, now: now.addingTimeInterval(60), allowInteractiveKeychain: false)
+        XCTAssertNil(r2.failure, r2.failure ?? "")
+        XCTAssertEqual(r2.envelope?.windows.count, 2)
+        XCTAssertEqual(externalStore.readQueries.count, 1)
+        XCTAssertEqual(transport.calls[3].headers["Authorization"], "Bearer \(fakeNewToken)")
+    }
 }
