@@ -61,14 +61,14 @@ public enum DeepSeekAPIKeyStore {
     /// 密钥仅作为子进程环境变量存在，不会写文件或出现在错误文案中。
     public static func validationMessage(for rawKey: String, runner: ProbeRunner = ProbeRunner()) async -> String? {
         let key = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty else { return "API Key 不能为空" }
+        guard !key.isEmpty else { return L10n.apiKeyEmpty() }
         let report = await runner.report(
             for: ProviderCatalog.deepseek,
             environmentOverrides: ["DEEPSEEK_API_KEY": key]
         )
         guard report.failure == nil,
               report.envelope?.balance?.source?.lowercased() == "official" else {
-            return report.failure ?? report.warnings.first ?? "API Key 验证失败，请检查后重试"
+            return report.failure ?? report.warnings.first ?? L10n.apiKeyValidationFailed()
         }
         return nil
     }
@@ -87,9 +87,9 @@ public enum DeepSeekAPIKeyStoreError: LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .emptyKey:
-            "API Key 不能为空"
+            L10n.apiKeyEmpty()
         case .keychain(let status):
-            "无法访问 macOS 钥匙串（错误码 \(status)）"
+            L10n.keychainAccessError(status)
         }
     }
 }

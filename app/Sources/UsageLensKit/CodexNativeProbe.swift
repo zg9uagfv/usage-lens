@@ -46,7 +46,7 @@ public struct CodexNativeProbe: Sendable {
         if Task.isCancelled {
             return ProbeReport(
                 provider: ProviderCatalog.codex,
-                failure: "探针已取消",
+                failure: L10n.probeCancelled(),
                 finishedAt: Date(),
                 duration: Date().timeIntervalSince(started)
             )
@@ -59,7 +59,7 @@ public struct CodexNativeProbe: Sendable {
             if Task.isCancelled {
                 return ProbeReport(
                     provider: ProviderCatalog.codex,
-                    failure: "探针已取消",
+                    failure: L10n.probeCancelled(),
                     finishedAt: Date(),
                     duration: Date().timeIntervalSince(started)
                 )
@@ -68,9 +68,9 @@ public struct CodexNativeProbe: Sendable {
                 var liveWarnings: [String] = []
                 let (liveWindows, livePlan) = windowsFromLiveResponse(liveData, now: now, warnings: &liveWarnings)
                 if liveWindows == nil {
-                    warnings.append("实时查询 Codex 服务端失败（接口返回格式异常），已回退到本地会话日志")
+                    warnings.append(L10n.current().pick("实时查询 Codex 服务端失败（接口返回格式异常），已回退到本地会话日志", "Live Codex server query failed (invalid format); fell back to local session logs"))
                 } else if liveWindows?.isEmpty == true {
-                    warnings.append("实时查询 Codex 服务端未返回配额窗口，已回退到本地会话日志")
+                    warnings.append(L10n.current().pick("实时查询 Codex 服务端未返回配额窗口，已回退到本地会话日志", "Live Codex server returned no quota windows; fell back to local session logs"))
                 } else if let liveWindows {
                     let envelope = ProbeEnvelope(
                         provider: ProviderCatalog.codex.id,
@@ -92,7 +92,7 @@ public struct CodexNativeProbe: Sendable {
                     )
                 }
             } else {
-                warnings.append("实时查询 Codex 服务端失败（\(liveErr ?? "未知错误")），已回退到本地会话日志")
+                warnings.append(L10n.current().pick("实时查询 Codex 服务端失败（\(liveErr ?? L10n.unknown())），已回退到本地会话日志", "Live Codex server query failed (\(liveErr ?? L10n.unknown())); fell back to local session logs"))
             }
         }
 
@@ -111,8 +111,8 @@ public struct CodexNativeProbe: Sendable {
             observedAt = Date(timeIntervalSince1970: obsEpoch)
             let observedDay = NativeProbeSupport.localDayString(from: observedAt)
             for (key, id, label, defaultSeconds) in [
-                ("primary", "5h", "5 小时", 18_000),
-                ("secondary", "7d", "7 天", 604_800),
+                ("primary", "5h", L10n.current().pick("5 小时", "5 Hours"), 18_000),
+                ("secondary", "7d", L10n.current().pick("7 天", "7 Days"), 604_800),
             ] {
                 if let entry = windowEntry(
                     key: key,
@@ -134,7 +134,7 @@ public struct CodexNativeProbe: Sendable {
                 coverage = ProbeCoverage(
                     from: observedDay,
                     to: observedDay,
-                    note: "仅最后一帧窗口数据，非官方账单"
+                    note: L10n.current().pick("仅最后一帧窗口数据，非官方账单", "Last recorded window frame only; not an official bill")
                 )
                 let age = now.timeIntervalSince1970 - obsEpoch
                 let thresholdSeconds = windows.compactMap(\.windowSeconds).min() ?? 18_000
@@ -142,7 +142,7 @@ public struct CodexNativeProbe: Sendable {
                 stale = age > threshold
                 if stale {
                     let hours = max(thresholdSeconds / 3_600, 1)
-                    warnings.append("数据来自 \(observedDay)（\(NativeProbeSupport.humanAge(seconds: age))），已超过 \(hours) 小时窗口，可能不是当前状态")
+                    warnings.append(L10n.current().pick("数据来自 \(observedDay)（\(NativeProbeSupport.humanAge(seconds: age))），已超过 \(hours) 小时窗口，可能不是当前状态", "Data from \(observedDay) (\(NativeProbeSupport.humanAge(seconds: age))) exceeds the \(hours)h window and may be outdated"))
                 }
             }
         }
@@ -226,13 +226,13 @@ public struct CodexNativeProbe: Sendable {
             response = try await transport.send(req)
         } catch let error as NativeHTTPError {
             switch error {
-            case .nonOfficialURL: return (nil, "响应最终地址不是官方域名，已拒绝使用")
-            case .redirected(let code): return (nil, "接口返回重定向（HTTP \(code)），已按安全策略拒绝跟随")
+            case .nonOfficialURL: return (nil, L10n.current().pick("响应最终地址不是官方域名，已拒绝使用", "Response URL is not an official domain; rejected"))
+            case .redirected(let code): return (nil, L10n.current().pick("接口返回重定向（HTTP \(code)），已按安全策略拒绝跟随", "Endpoint returned redirect (HTTP \(code)); blocked by security policy"))
             case .responseTooLarge(let declared):
-                if let declared { return (nil, "响应体过大（\(declared) 字节），已拒绝读取") }
-                return (nil, "响应体超过 1MB 上限，已拒绝读取")
-            case .timedOut: return (nil, "请求超时或中断")
-            case .network(let reason): return (nil, SecretRedactor.redact("网络不可用（\(reason)）"))
+                if let declared { return (nil, L10n.current().pick("响应体过大（\(declared) 字节），已拒绝读取", "Response too large (\(declared) bytes); rejected")) }
+                return (nil, L10n.current().pick("响应体超过 1MB 上限，已拒绝读取", "Response exceeded 1MB limit; rejected"))
+            case .timedOut: return (nil, L10n.current().pick("请求超时或中断", "Request timed out or interrupted"))
+            case .network(let reason): return (nil, SecretRedactor.redact(L10n.current().pick("网络不可用（\(reason)）", "Network unavailable (\(reason))")))
             }
         } catch {
             return (nil, SecretRedactor.redact(error.localizedDescription))
@@ -240,28 +240,28 @@ public struct CodexNativeProbe: Sendable {
 
         if let finalURL = response.finalURL,
            !NativeProbeSupport.isPinnedHTTPSURL(finalURL, expectedHost: Self.officialHost) {
-            return (nil, "响应最终地址不是官方域名，已拒绝使用")
+            return (nil, L10n.current().pick("响应最终地址不是官方域名，已拒绝使用", "Response URL is not an official domain; rejected"))
         }
         if response.statusCode != 200 {
             let code = response.statusCode
             if [301, 302, 303, 307, 308].contains(code) {
-                return (nil, "接口返回重定向（HTTP \(code)），已按安全策略拒绝跟随")
+                return (nil, L10n.current().pick("接口返回重定向（HTTP \(code)），已按安全策略拒绝跟随", "Endpoint returned redirect (HTTP \(code)); blocked by security policy"))
             }
             if [401, 403].contains(code) {
-                return (nil, "登录态已过期或无效（HTTP \(code)）")
+                return (nil, L10n.current().pick("登录态已过期或无效（HTTP \(code)）", "Login expired or invalid (HTTP \(code))"))
             }
-            if code == 429 { return (nil, "请求被限流（HTTP 429）") }
-            if (500..<600).contains(code) { return (nil, "服务暂时不可用（HTTP \(code)）") }
+            if code == 429 { return (nil, L10n.current().pick("请求被限流（HTTP 429）", "Rate limited (HTTP 429)")) }
+            if (500..<600).contains(code) { return (nil, L10n.current().pick("服务暂时不可用（HTTP \(code)）", "Service temporarily unavailable (HTTP \(code))")) }
             return (nil, "HTTP \(code)")
         }
         if response.body.count > NativeProbeSupport.httpMaxBytes {
-            return (nil, "响应体超过 1MB 上限，已拒绝读取")
+            return (nil, L10n.current().pick("响应体超过 1MB 上限，已拒绝读取", "Response exceeded 1MB limit; rejected"))
         }
         guard let obj = try? JSONSerialization.jsonObject(with: response.body) else {
-            return (nil, "接口返回不是合法 JSON")
+            return (nil, L10n.current().pick("接口返回不是合法 JSON", "Endpoint returned invalid JSON"))
         }
         guard let dict = obj as? [String: Any] else {
-            return (nil, "接口返回格式异常")
+            return (nil, L10n.current().pick("接口返回格式异常", "Endpoint returned unexpected format"))
         }
         return (dict, nil)
     }
@@ -269,7 +269,7 @@ public struct CodexNativeProbe: Sendable {
     private func cleanPercent(_ value: Any?, label: String, warnings: inout [String]) -> Double? {
         guard let num = NativeProbeSupport.finiteDouble(value) else { return nil }
         guard num >= 0.0 && num <= 100.0 else {
-            warnings.append("\(label)的 used_percent 数值异常（不在 0-100），已置空")
+            warnings.append(L10n.current().pick("\(label)的 used_percent 数值异常（不在 0-100），已置空", "\(label) used_percent out of range (0-100); cleared"))
             return nil
         }
         return (num * 100.0).rounded() / 100.0
@@ -288,8 +288,8 @@ public struct CodexNativeProbe: Sendable {
         let nowEpoch = now.timeIntervalSince1970
 
         for (liveKey, id, label, defaultSeconds) in [
-            ("primary_window", "5h", "5 小时", 18_000),
-            ("secondary_window", "7d", "7 天", 604_800),
+            ("primary_window", "5h", L10n.current().pick("5 小时", "5 Hours"), 18_000),
+            ("secondary_window", "7d", L10n.current().pick("7 天", "7 Days"), 604_800),
         ] {
             guard let raw = rateLimit[liveKey] as? [String: Any] else { continue }
             var windowSeconds = defaultSeconds
@@ -297,13 +297,13 @@ public struct CodexNativeProbe: Sendable {
                 if let checked = NativeProbeSupport.checkedPositiveIntSeconds(rawLimit, multiplier: 1.0) {
                     windowSeconds = checked
                 } else {
-                    warnings.append("\(label)的窗口时长数值异常，已回退默认时长")
+                    warnings.append(L10n.current().pick("\(label)的窗口时长数值异常，已回退默认时长", "\(label) window duration invalid; using default"))
                 }
             } else if let rawMinutes = raw["window_minutes"], !(rawMinutes is NSNull) {
                 if let checked = NativeProbeSupport.checkedPositiveIntSeconds(rawMinutes, multiplier: 60.0) {
                     windowSeconds = checked
                 } else {
-                    warnings.append("\(label)的窗口时长数值异常，已回退默认时长")
+                    warnings.append(L10n.current().pick("\(label)的窗口时长数值异常，已回退默认时长", "\(label) window duration invalid; using default"))
                 }
             }
 
@@ -325,7 +325,7 @@ public struct CodexNativeProbe: Sendable {
 
             let expired = resetsEpoch.map { $0 < nowEpoch } ?? false
             if expired, let resetsEpoch {
-                warnings.append("\(label)窗口已于 \(NativeProbeSupport.humanAge(seconds: nowEpoch - resetsEpoch))重置")
+                warnings.append(L10n.current().pick("\(label)窗口已于 \(NativeProbeSupport.humanAge(seconds: nowEpoch - resetsEpoch))重置", "\(label) window reset \(NativeProbeSupport.humanAge(seconds: nowEpoch - resetsEpoch))"))
             }
             windows.append(
                 ProbeWindow(
@@ -428,13 +428,13 @@ public struct CodexNativeProbe: Sendable {
 
         var warnings: [String] = []
         if truncatedCount > 0 {
-            warnings.append("今日 tokens 仅扫描了 \(truncatedCount) 个大日志的末尾 4MB，统计可能不完整")
+            warnings.append(L10n.current().pick("今日 tokens 仅扫描了 \(truncatedCount) 个大日志的末尾 4MB，统计可能不完整", "Today tokens scanned only the last 4MB of \(truncatedCount) large log(s); total may be incomplete"))
         }
         if invalidCount > 0 {
-            warnings.append("今日 tokens 存在 \(invalidCount) 条异常或溢出数值记录，已跳过")
+            warnings.append(L10n.current().pick("今日 tokens 存在 \(invalidCount) 条异常或溢出数值记录，已跳过", "Skipped \(invalidCount) invalid or overflow token record(s) today"))
         }
         if overflowed {
-            warnings.append("今日 tokens 累计值超出整数上限，已置空")
+            warnings.append(L10n.current().pick("今日 tokens 累计值超出整数上限，已置空", "Today token total exceeded integer limit; cleared"))
             return (nil, warnings)
         }
         return (found ? total : nil, warnings)
@@ -469,16 +469,16 @@ public struct CodexNativeProbe: Sendable {
         let fm = FileManager.default
         var isDir: ObjCBool = false
         guard fm.fileExists(atPath: sessionsDir.path, isDirectory: &isDir), isDir.boolValue else {
-            return (nil, ["未找到 ~/.codex/sessions 目录（Codex 可能未安装或从未运行）"])
+            return (nil, [L10n.current().pick("未找到 ~/.codex/sessions 目录（Codex 可能未安装或从未运行）", "~/.codex/sessions not found (Codex may not be installed or run yet)")])
         }
         var candidates = rolloutFiles(in: sessionsDir)
         if Task.isCancelled { return (nil, []) }
         guard !candidates.isEmpty else {
-            return (nil, ["~/.codex/sessions 下没有 rollout-*.jsonl 会话日志"])
+            return (nil, [L10n.current().pick("~/.codex/sessions 下没有 rollout-*.jsonl 会话日志", "No rollout-*.jsonl session logs in ~/.codex/sessions")])
         }
         var warnings: [String] = []
         if candidates.count > Self.maxCandidateFiles {
-            warnings.append("Codex 会话日志较多，只检查最近 \(Self.maxCandidateFiles) 个")
+            warnings.append(L10n.current().pick("Codex 会话日志较多，只检查最近 \(Self.maxCandidateFiles) 个", "Many Codex session logs; checking latest \(Self.maxCandidateFiles) only"))
             candidates = Array(candidates.prefix(Self.maxCandidateFiles))
         }
 
@@ -495,7 +495,7 @@ public struct CodexNativeProbe: Sendable {
                 at: item.url,
                 maxBytes: maxScanBytes
             ) else {
-                warnings.append("跳过 1 个无法读取的日志")
+                warnings.append(L10n.current().pick("跳过 1 个无法读取的日志", "Skipped 1 unreadable session log"))
                 continue
             }
             var foundInFile: LogFrame?
@@ -536,12 +536,12 @@ public struct CodexNativeProbe: Sendable {
         }
 
         if best == nil {
-            var msg = "最近的 Codex 会话日志里没有 rate_limits 记录"
-            if corruptLines > 0 { msg += "（另有 \(corruptLines) 行日志无法解析）" }
+            var msg = L10n.current().pick("最近的 Codex 会话日志里没有 rate_limits 记录", "No rate_limits found in recent Codex session logs")
+            if corruptLines > 0 { msg += L10n.current().pick("（另有 \(corruptLines) 行日志无法解析）", " (\(corruptLines) unparseable log line(s))") }
             warnings.append(msg)
         }
         if truncatedCount > 0 {
-            warnings.append("有 \(truncatedCount) 个会话日志超过 4MB，只回扫了末尾部分，可能漏掉更早的帧")
+            warnings.append(L10n.current().pick("有 \(truncatedCount) 个会话日志超过 4MB，只回扫了末尾部分，可能漏掉更早的帧", "\(truncatedCount) session log(s) exceeded 4MB; scanned tail only"))
         }
         return (best, warnings)
     }
@@ -562,14 +562,14 @@ public struct CodexNativeProbe: Sendable {
             if let checked = NativeProbeSupport.checkedPositiveIntSeconds(rawMinutes, multiplier: 60.0) {
                 windowSeconds = checked
             } else {
-                warnings.append("\(label)的窗口时长数值异常，已回退默认时长")
+                warnings.append(L10n.current().pick("\(label)的窗口时长数值异常，已回退默认时长", "\(label) window duration invalid; using default"))
             }
         }
         let resetsEpoch = NativeProbeSupport.parseExpiryEpoch(raw["resets_at"])
         let nowEpoch = now.timeIntervalSince1970
         let expired = resetsEpoch.map { $0 < nowEpoch } ?? false
         if expired, let resetsEpoch {
-            warnings.append("\(label)窗口已于 \(NativeProbeSupport.humanAge(seconds: nowEpoch - resetsEpoch))重置（数据来自 \(observedDay)）")
+            warnings.append(L10n.current().pick("\(label)窗口已于 \(NativeProbeSupport.humanAge(seconds: nowEpoch - resetsEpoch))重置（数据来自 \(observedDay)）", "\(label) window reset \(NativeProbeSupport.humanAge(seconds: nowEpoch - resetsEpoch)) (data from \(observedDay))"))
         }
         return ProbeWindow(
             id: id,

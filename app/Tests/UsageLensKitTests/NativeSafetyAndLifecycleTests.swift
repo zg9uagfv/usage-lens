@@ -254,6 +254,23 @@ private final class AtomicCounter: @unchecked Sendable {
 // MARK: - 四项阻断缺陷回归测试套件
 
 final class NativeSafetyAndLifecycleTests: XCTestCase {
+    private var previousLanguage: String?
+
+    override func setUp() {
+        super.setUp()
+        previousLanguage = UserDefaults.standard.string(forKey: AppLanguage.userDefaultsKey)
+        UserDefaults.standard.set(AppLanguage.zhHans.rawValue, forKey: AppLanguage.userDefaultsKey)
+    }
+
+    override func tearDown() {
+        if let previousLanguage {
+            UserDefaults.standard.set(previousLanguage, forKey: AppLanguage.userDefaultsKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: AppLanguage.userDefaultsKey)
+        }
+        super.tearDown()
+    }
+
 
     // MARK: - 缺陷 1：DeepSeek zstd 子进程实际环境边界（仅允许最小化白名单，严禁继承父环境与凭据）
 

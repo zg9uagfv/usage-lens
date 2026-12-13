@@ -10,19 +10,11 @@ public enum UsageLensTheme: String, CaseIterable, Identifiable {
     public var id: String { rawValue }
 
     var title: String {
-        switch self {
-        case .tech: "科技感"
-        case .anime: "二次元"
-        case .system: "跟随系统"
-        }
+        L10n.themeTitle(rawValue)
     }
 
     var subtitle: String {
-        switch self {
-        case .tech: "深空底色 · 霓虹青蓝"
-        case .anime: "梦幻粉紫 · 柔和彩色点缀"
-        case .system: "自动适配 macOS 明暗外观"
-        }
+        L10n.themeSubtitle(rawValue)
     }
 
     var accent: Color {
@@ -169,6 +161,38 @@ public final class ThemeChangeSignal: ObservableObject {
     @Published private(set) public var revision: Int = 0
     private init() {}
     public func bump() { revision += 1 }
+}
+
+/// 语言变更计数器：界面语言切换时触发所有观察它的窗口与菜单栏视图即时刷新。
+@MainActor
+public final class LanguageChangeSignal: ObservableObject {
+    public static let shared = LanguageChangeSignal()
+    @Published private(set) public var revision: Int = 0
+    private init() {}
+    public func bump() { revision += 1 }
+}
+
+@MainActor
+public enum LanguageHostRegistrar {
+    private static var observer: NSObjectProtocol?
+    private static var lastSeenLanguage: String?
+
+    public static func register() {
+        lastSeenLanguage = UserDefaults.standard.string(forKey: AppLanguage.userDefaultsKey) ?? AppLanguage.system.rawValue
+        guard observer == nil else { return }
+        observer = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification,
+            object: UserDefaults.standard,
+            queue: .main
+        ) { _ in
+            MainActor.assumeIsolated {
+                let raw = UserDefaults.standard.string(forKey: AppLanguage.userDefaultsKey) ?? AppLanguage.system.rawValue
+                defer { lastSeenLanguage = raw }
+                guard raw != lastSeenLanguage else { return }
+                LanguageChangeSignal.shared.bump()
+            }
+        }
+    }
 }
 
 /// 主题变化广播：NSPopover / NSWindow 里的 NSHostingView 缓存旧外观，光改

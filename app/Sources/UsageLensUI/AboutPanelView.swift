@@ -6,18 +6,24 @@ import UsageLensKit
 public struct AboutPanelView: View {
     @Environment(\.displayScaleMetrics) private var metrics
     @AppStorage("usageLens.theme") private var themeRawValue = UsageLensTheme.system.rawValue
+    @AppStorage(AppLanguage.userDefaultsKey) private var languageRawValue = AppLanguage.system.rawValue
+    @ObservedObject private var languageSignal = LanguageChangeSignal.shared
 
     private var selectedTheme: UsageLensTheme {
         UsageLensTheme(rawValue: themeRawValue) ?? .system
     }
 
-    internal static let productSummary = "菜单栏用量看板 · Codex / AGY / Gemini / OpenCode / DeepSeek"
+    internal static var productSummary: String {
+        L10n.aboutProductSummary()
+    }
 
     public init() {}
 
     public var body: some View {
+        let _ = languageRawValue
+        let _ = languageSignal.revision
         VStack(spacing: metrics.scaledSpacing(14)) {
-            Text("关于")
+            Text(L10n.aboutTitle())
                 .font(metrics.font(17, weight: .semibold))
 
             // 菜单栏同款「眼睛」图标，放大展示。
@@ -27,7 +33,7 @@ public struct AboutPanelView: View {
             VStack(spacing: metrics.scaledSpacing(3)) {
                 Text("usage-lens")
                     .font(metrics.font(15, weight: .semibold))
-                Text("\(appVersion)（构建 \(buildNumber)）")
+                Text(L10n.aboutVersionBuild(appVersion, buildNumber))
                     .font(metrics.font(11.5))
                     .foregroundStyle(.secondary)
                 Text(Self.productSummary)
@@ -41,6 +47,7 @@ public struct AboutPanelView: View {
         .frame(width: metrics.aboutWindowSize.width, height: metrics.aboutWindowSize.height)
         .background(selectedTheme.panelBackground)
         .preferredColorScheme(selectedTheme.colorScheme)
+        .id("about-\(selectedTheme.rawValue)-\(languageRawValue)-\(languageSignal.revision)")
     }
 
     private var appVersion: String {

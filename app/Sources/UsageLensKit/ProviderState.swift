@@ -107,10 +107,15 @@ public enum WarningFilter {
         "没有 token 用量记录",
         "无 token 用量记录",
         "无法估算花费",
+        "spend is 0",
+        "no local usage",
+        "no local deepseek token usage",
+        "cannot estimate spend",
     ]
 
     public static func conflictsWithSpend(_ warning: String) -> Bool {
-        spendConflictKeywords.contains { warning.contains($0) }
+        let lower = warning.lowercased()
+        return spendConflictKeywords.contains { lower.contains($0.lowercased()) }
     }
 }
 
@@ -140,7 +145,7 @@ public enum ProviderReducer {
             next.isMissingProbe = false
             next.isIncompatibleSchema = true
             next.envelope = nil
-            next.failureReason = report.failure ?? "探针输出格式不兼容"
+            next.failureReason = report.failure ?? L10n.incompatibleProbeOutput()
             next.lastDataAt = nil
             return next
         }
@@ -194,7 +199,7 @@ public struct TensionWindow: Sendable, Equatable {
         let id = window.id
         if !id.isEmpty, !id.hasPrefix("window-"), id.count <= 4 { return id }
         if let label = window.label, !label.isEmpty, label.count <= 6 { return label }
-        return "窗口"
+        return L10n.windowFallbackName()
     }
 
     public var compactLabel: String {
@@ -202,7 +207,12 @@ public struct TensionWindow: Sendable, Equatable {
     }
 
     public var fullLabel: String {
-        "\(provider.displayName) · \(window.label ?? window.id) 已用 \(UsageFormat.percent(percent))"
+        let windowTitle = UsageFormat.windowLabel(window)
+        return L10n.tensionFullLabel(
+            providerName: provider.displayName,
+            windowTitle: windowTitle,
+            percentText: UsageFormat.percent(percent)
+        )
     }
 }
 

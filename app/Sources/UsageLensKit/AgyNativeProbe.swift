@@ -326,36 +326,96 @@ public struct AgyNativeProbe: Sendable {
     public static let interactiveKeychainTimeoutSeconds: TimeInterval = 30.0
     private static let supportedExpiryKeys = ["expiry_date", "expiry", "expires_at"]
 
-    public static let authRequiredWarning =
-        "未检测到本机 AGY 登录态（本地凭据文件与钥匙串均未找到），请先运行 agy 登录后刷新以查看实时配额"
-    public static let authDisabledWarning =
-        "已通过 AGY_DISABLE_LOCAL_AUTH 禁用本机 AGY 登录态检测，当前无法查询 AGY 实时配额"
-    public static let authIsolatedHomeWarning =
-        "未检测到本机 AGY 登录态：当前处于隔离主目录环境，已跳过本机登录钥匙串读取；请在真实用户环境运行 agy 登录或提供 AGY 凭据后刷新以查看实时配额"
-    public static let authKeychainDeniedWarning =
-        "无法访问本机 AGY 钥匙串凭据（访问被拒绝或钥匙串已锁定），请解锁登录钥匙串或运行 agy 重新登录后刷新以查看实时配额"
-    public static let authKeychainTimeoutWarning =
-        "读取本机 AGY 钥匙串凭据超时，请解锁登录钥匙串或运行 agy 重新登录后刷新以查看实时配额"
-    public static let authKeychainNonzeroWarning =
-        "无法读取本机 AGY 钥匙串凭据（钥匙串查询失败），请检查登录钥匙串状态或运行 agy 重新登录后刷新以查看实时配额"
-    public static let authKeychainUnreadableWarning =
-        "无法读取本机 AGY 钥匙串凭据，请检查登录钥匙串或运行 agy 重新登录后刷新以查看实时配额"
-    public static let authKeychainMalformedWarning =
-        "本机 AGY 钥匙串凭据格式异常，请运行 agy 重新登录后刷新以查看实时配额"
-    public static let authFileUnreadableWarning =
-        "无法读取本机 AGY 本地凭据文件，请检查文件权限或运行 agy 重新登录后刷新以查看实时配额"
-    public static let authFileMalformedWarning =
-        "本机 AGY 本地凭据文件格式异常，请运行 agy 重新登录后刷新以查看实时配额"
-    public static let keychainWriteMissingError =
-        "刷新本机 AGY 登录态后写回钥匙串失败（未找到对应钥匙串条目，登录态可能已退出），请先运行 agy 重新登录后刷新"
-    public static let keychainWriteDeniedError =
-        "刷新本机 AGY 登录态后写回钥匙串被拒绝（钥匙串已锁定或权限受限），请解锁登录钥匙串或运行 agy 重新登录后刷新"
-    public static let keychainWriteTimeoutError =
-        "刷新本机 AGY 登录态后写回钥匙串超时，请解锁登录钥匙串或运行 agy 重新登录后刷新"
-    public static let keychainWriteNonzeroError =
-        "刷新本机 AGY 登录态后写回钥匙串失败，请检查登录钥匙串状态或运行 agy 重新登录后刷新"
-    public static let keychainWriteRejectedError =
-        "刷新本机 AGY 登录态后写回钥匙串校验未通过，已按安全策略中止更新，请运行 agy 重新登录后刷新"
+    public static var authRequiredWarning: String {
+        L10n.current().pick(
+            "未检测到本机 AGY 登录态（本地凭据文件与钥匙串均未找到），请先运行 agy 登录后刷新以查看实时配额",
+            "No local AGY login detected (neither credential file nor Keychain entry found); run agy to sign in and refresh for live quota"
+        )
+    }
+    public static var authDisabledWarning: String {
+        L10n.current().pick(
+            "已通过 AGY_DISABLE_LOCAL_AUTH 禁用本机 AGY 登录态检测，当前无法查询 AGY 实时配额",
+            "Local AGY login detection disabled via AGY_DISABLE_LOCAL_AUTH; live AGY quota unavailable"
+        )
+    }
+    public static var authIsolatedHomeWarning: String {
+        L10n.current().pick(
+            "未检测到本机 AGY 登录态：当前处于隔离主目录环境，已跳过本机登录钥匙串读取；请在真实用户环境运行 agy 登录或提供 AGY 凭据后刷新以查看实时配额",
+            "No local AGY login detected: isolated home environment skipped Keychain read; run agy in your normal desktop session or provide AGY credentials and refresh"
+        )
+    }
+    public static var authKeychainDeniedWarning: String {
+        L10n.current().pick(
+            "无法访问本机 AGY 钥匙串凭据（访问被拒绝或钥匙串已锁定），请解锁登录钥匙串或运行 agy 重新登录后刷新以查看实时配额",
+            "Cannot access local AGY Keychain credentials (denied or locked); unlock login Keychain or run agy to re-sign in and refresh"
+        )
+    }
+    public static var authKeychainTimeoutWarning: String {
+        L10n.current().pick(
+            "读取本机 AGY 钥匙串凭据超时，请解锁登录钥匙串或运行 agy 重新登录后刷新以查看实时配额",
+            "Timed out reading local AGY Keychain credentials; unlock login Keychain or run agy to re-sign in and refresh"
+        )
+    }
+    public static var authKeychainNonzeroWarning: String {
+        L10n.current().pick(
+            "无法读取本机 AGY 钥匙串凭据（钥匙串查询失败），请检查登录钥匙串状态或运行 agy 重新登录后刷新以查看实时配额",
+            "Cannot read local AGY Keychain credentials (query failed); check login Keychain or run agy to re-sign in and refresh"
+        )
+    }
+    public static var authKeychainUnreadableWarning: String {
+        L10n.current().pick(
+            "无法读取本机 AGY 钥匙串凭据，请检查登录钥匙串或运行 agy 重新登录后刷新以查看实时配额",
+            "Cannot read local AGY Keychain credentials; check login Keychain or run agy to re-sign in and refresh"
+        )
+    }
+    public static var authKeychainMalformedWarning: String {
+        L10n.current().pick(
+            "本机 AGY 钥匙串凭据格式异常，请运行 agy 重新登录后刷新以查看实时配额",
+            "Malformed local AGY Keychain credentials; run agy to re-sign in and refresh"
+        )
+    }
+    public static var authFileUnreadableWarning: String {
+        L10n.current().pick(
+            "无法读取本机 AGY 本地凭据文件，请检查文件权限或运行 agy 重新登录后刷新以查看实时配额",
+            "Cannot read local AGY credential file; check file permissions or run agy to re-sign in and refresh"
+        )
+    }
+    public static var authFileMalformedWarning: String {
+        L10n.current().pick(
+            "本机 AGY 本地凭据文件格式异常，请运行 agy 重新登录后刷新以查看实时配额",
+            "Malformed local AGY credential file; run agy to re-sign in and refresh"
+        )
+    }
+    public static var keychainWriteMissingError: String {
+        L10n.current().pick(
+            "刷新本机 AGY 登录态后写回钥匙串失败（未找到对应钥匙串条目，登录态可能已退出），请先运行 agy 重新登录后刷新",
+            "Failed to write refreshed AGY auth back to Keychain (entry not found); run agy to re-sign in and refresh"
+        )
+    }
+    public static var keychainWriteDeniedError: String {
+        L10n.current().pick(
+            "刷新本机 AGY 登录态后写回钥匙串被拒绝（钥匙串已锁定或权限受限），请解锁登录钥匙串或运行 agy 重新登录后刷新",
+            "Writing refreshed AGY auth back to Keychain was denied (locked or restricted); unlock login Keychain or run agy to re-sign in and refresh"
+        )
+    }
+    public static var keychainWriteTimeoutError: String {
+        L10n.current().pick(
+            "刷新本机 AGY 登录态后写回钥匙串超时，请解锁登录钥匙串或运行 agy 重新登录后刷新",
+            "Timed out writing refreshed AGY auth back to Keychain; unlock login Keychain or run agy to re-sign in and refresh"
+        )
+    }
+    public static var keychainWriteNonzeroError: String {
+        L10n.current().pick(
+            "刷新本机 AGY 登录态后写回钥匙串失败，请检查登录钥匙串状态或运行 agy 重新登录后刷新",
+            "Failed to write refreshed AGY auth back to Keychain; check login Keychain or run agy to re-sign in and refresh"
+        )
+    }
+    public static var keychainWriteRejectedError: String {
+        L10n.current().pick(
+            "刷新本机 AGY 登录态后写回钥匙串校验未通过，已按安全策略中止更新，请运行 agy 重新登录后刷新",
+            "Keychain write-back validation failed and was aborted by security policy; run agy to re-sign in and refresh"
+        )
+    }
 
     private enum CredentialOrigin: Sendable, Equatable {
         case env
@@ -459,7 +519,7 @@ public struct AgyNativeProbe: Sendable {
         if Task.isCancelled {
             return ProbeReport(
                 provider: ProviderCatalog.agy,
-                failure: "探针已取消",
+                failure: L10n.probeCancelled(),
                 finishedAt: Date(),
                 duration: Date().timeIntervalSince(started)
             )
@@ -474,7 +534,7 @@ public struct AgyNativeProbe: Sendable {
         if Task.isCancelled {
             return ProbeReport(
                 provider: ProviderCatalog.agy,
-                failure: "探针已取消",
+                failure: L10n.probeCancelled(),
                 finishedAt: Date(),
                 duration: Date().timeIntervalSince(started)
             )
@@ -511,7 +571,10 @@ public struct AgyNativeProbe: Sendable {
             let cleanReason = SecretRedactor.redact(reason)
             if let usage {
                 let warnings = NativeProbeSupport.dedupeRedacted(
-                    ["实时查询 AGY 服务端失败（\(cleanReason)），当前仅显示本地今日 tokens"] + tokenWarnings
+                    [L10n.current().pick(
+                        "实时查询 AGY 服务端失败（\(cleanReason)），当前仅显示本地今日 tokens",
+                        "Live AGY query failed (\(cleanReason)); showing local today tokens only"
+                    )] + tokenWarnings
                 )
                 let envelope = ProbeEnvelope(
                     provider: ProviderCatalog.agy.id,
@@ -532,9 +595,10 @@ public struct AgyNativeProbe: Sendable {
                     duration: Date().timeIntervalSince(started)
                 )
             }
-            let errorMessage = cleanReason.hasPrefix("查询 AGY 用量失败：")
+            let errPrefix = L10n.current().pick("查询 AGY 用量失败：", "AGY usage query failed: ")
+            let errorMessage = cleanReason.hasPrefix(errPrefix)
                 ? cleanReason
-                : SecretRedactor.redact("查询 AGY 用量失败：\(cleanReason)")
+                : SecretRedactor.redact("\(errPrefix)\(cleanReason)")
             let envelope = ProbeEnvelope(
                 provider: ProviderCatalog.agy.id,
                 account: ProbeAccount(label: email, plan: plan),
@@ -574,13 +638,14 @@ public struct AgyNativeProbe: Sendable {
 
         guard var currentToken = accessToken else {
             evictCachedCredentials(for: creds.origin)
-            return failReport("本机 AGY 登录态已过期，请先运行 agy 重新登录后刷新")
+            return failReport(L10n.current().pick("本机 AGY 登录态已过期，请先运行 agy 重新登录后刷新", "Local AGY login expired; run agy to re-sign in and refresh"))
         }
 
         func postWithRetry(url: URL, bodyObj: [String: Any]) async -> (data: [String: Any]?, err: String?, refreshFailed: Bool) {
-            if Task.isCancelled { return (nil, "请求超时或中断", false) }
+            let cancelledMsg = L10n.current().pick("请求超时或中断", "Request timed out or interrupted")
+            if Task.isCancelled { return (nil, cancelledMsg, false) }
             let (data, err, status) = await postJSON(url: url, accessToken: currentToken, bodyObj: bodyObj, source: source)
-            if Task.isCancelled { return (nil, "请求超时或中断", false) }
+            if Task.isCancelled { return (nil, cancelledMsg, false) }
             if status == 401 && source == "local" && !refreshedOnce {
                 let (refreshed, refreshErr) = await refreshAndPersistAccessToken(
                     creds: creds,
@@ -638,14 +703,14 @@ public struct AgyNativeProbe: Sendable {
         }
 
         if summaryRes.data == nil && quotaRes.data == nil {
-            return failReport(summaryRes.err ?? quotaRes.err ?? "未知错误", plan: plan)
+            return failReport(summaryRes.err ?? quotaRes.err ?? L10n.current().pick("未知错误", "Unknown error"), plan: plan)
         }
 
         var warnings: [String] = []
         if let summaryErr = summaryRes.err, quotaRes.data != nil {
-            warnings.append("AGY 配额汇总接口查询失败（\(summaryErr)），仅使用模型配额数据")
+            warnings.append(L10n.current().pick("AGY 配额汇总接口查询失败（\(summaryErr)），仅使用模型配额数据", "AGY quota summary query failed (\(summaryErr)); using model quota only"))
         } else if let quotaErr = quotaRes.err, summaryRes.data != nil {
-            warnings.append("AGY 模型配额接口查询失败（\(quotaErr)），仅使用配额汇总数据")
+            warnings.append(L10n.current().pick("AGY 模型配额接口查询失败（\(quotaErr)），仅使用配额汇总数据", "AGY model quota query failed (\(quotaErr)); using quota summary only"))
         }
 
         let buckets = collectBuckets(summaryData: summaryRes.data, quotaData: quotaRes.data)
@@ -1259,30 +1324,49 @@ public struct AgyNativeProbe: Sendable {
     // MARK: - 网络刷新与钥匙串原子写回
 
     private func httpErrorReason(code: Int, source: String, oauth: Bool = false) -> String {
+        let lang = L10n.current()
         if oauth && [400, 401, 403].contains(code) {
-            return "本机 AGY 登录态已过期或刷新失败（HTTP \(code)），请先运行 agy 重新登录后刷新"
+            return lang.pick(
+                "本机 AGY 登录态已过期或刷新失败（HTTP \(code)），请先运行 agy 重新登录后刷新",
+                "Local AGY login expired or refresh failed (HTTP \(code)); run agy to re-sign in and refresh"
+            )
         }
-        let prefix = oauth ? "刷新本机 AGY 登录态失败：" : ""
+        let prefix = oauth ? lang.pick("刷新本机 AGY 登录态失败：", "Failed to refresh local AGY login: ") : ""
         if [301, 302, 303, 307, 308].contains(code) {
-            return "\(prefix)接口返回重定向（HTTP \(code)），已按安全策略拒绝跟随"
+            return prefix + lang.pick(
+                "接口返回重定向（HTTP \(code)），已按安全策略拒绝跟随",
+                "Endpoint returned redirect (HTTP \(code)), blocked by security policy"
+            )
         }
         if code == 401 {
             if source == "local" {
-                return "本机 AGY 登录态已过期或认证被拒（HTTP 401），请先运行 agy 重新登录后刷新"
+                return lang.pick(
+                    "本机 AGY 登录态已过期或认证被拒（HTTP 401），请先运行 agy 重新登录后刷新",
+                    "Local AGY login expired or rejected (HTTP 401); run agy to re-sign in and refresh"
+                )
             }
-            return "AGY 凭据无效或已过期（HTTP 401），请更新 AGY 凭据后刷新"
+            return lang.pick(
+                "AGY 凭据无效或已过期（HTTP 401），请更新 AGY 凭据后刷新",
+                "AGY credentials invalid or expired (HTTP 401); update AGY credentials and refresh"
+            )
         }
         if code == 403 {
             if source == "local" {
-                return "AGY 服务端拒绝访问（HTTP 403），可能是项目权限、策略或配额资格受限，请检查 AGY 账号权限或运行 agy 重新登录后刷新"
+                return lang.pick(
+                    "AGY 服务端拒绝访问（HTTP 403），可能是项目权限、策略或配额资格受限，请检查 AGY 账号权限或运行 agy 重新登录后刷新",
+                    "AGY server denied access (HTTP 403); project permissions, policy, or quota eligibility may be restricted — check AGY account or run agy to re-sign in"
+                )
             }
-            return "AGY 服务端拒绝访问（HTTP 403），可能是项目权限、策略或凭据权限受限，请检查配置或更新 AGY 凭据后刷新"
+            return lang.pick(
+                "AGY 服务端拒绝访问（HTTP 403），可能是项目权限、策略或凭据权限受限，请检查配置或更新 AGY 凭据后刷新",
+                "AGY server denied access (HTTP 403); project permissions, policy, or credential access may be restricted — check configuration or update AGY credentials"
+            )
         }
         if code == 429 {
-            return "\(prefix)请求被限流（HTTP 429），请稍后重试"
+            return prefix + lang.pick("请求被限流（HTTP 429），请稍后重试", "Rate limited (HTTP 429); try again later")
         }
         if (500..<600).contains(code) {
-            return "\(prefix)服务暂时不可用（HTTP \(code)），请稍后重试"
+            return prefix + lang.pick("服务暂时不可用（HTTP \(code)），请稍后重试", "Service temporarily unavailable (HTTP \(code)); try again later")
         }
         return "\(prefix)HTTP \(code)"
     }
@@ -1294,7 +1378,7 @@ public struct AgyNativeProbe: Sendable {
         source: String
     ) async -> ([String: Any]?, String?, Int?) {
         guard let rawBody = try? JSONSerialization.data(withJSONObject: bodyObj) else {
-            return (nil, "请求体编码失败", nil)
+            return (nil, L10n.current().pick("请求体编码失败", "Failed to encode request body"), nil)
         }
         let req = NativeHTTPRequest(
             url: url,
@@ -1343,7 +1427,7 @@ public struct AgyNativeProbe: Sendable {
             return (nil, refreshErr)
         }
         guard let refreshed else {
-            return (nil, "刷新本机 AGY 登录态失败：接口未返回有效访问令牌")
+            return (nil, L10n.current().pick("刷新本机 AGY 登录态失败：接口未返回有效访问令牌", "Failed to refresh local AGY login: no valid access token returned"))
         }
 
         // 仅当凭据来自 App 自有钥匙串或精确外部钥匙串条目 `(gemini, antigravity)` 时才写回钥匙串；
@@ -1352,7 +1436,7 @@ public struct AgyNativeProbe: Sendable {
             return (refreshed, nil)
         }
         if Task.isCancelled {
-            return (nil, "刷新本机 AGY 登录态失败：请求超时或中断")
+            return (nil, L10n.current().pick("刷新本机 AGY 登录态失败：请求超时或中断", "Failed to refresh local AGY login: request timed out or interrupted"))
         }
         guard let envelope = creds.keychainEnvelope,
               let updated = buildUpdatedKeychainPayload(
@@ -1418,9 +1502,10 @@ public struct AgyNativeProbe: Sendable {
     }
 
     private func refreshAccessToken(creds: Credentials, now: Date) async -> (RefreshedOAuthToken?, String?, Bool) {
+        let lang = L10n.current()
         guard let refreshToken = creds.refreshToken,
               let clientID = creds.clientID else {
-            return (nil, "本机 AGY 登录态已过期，请先运行 agy 重新登录后刷新", true)
+            return (nil, lang.pick("本机 AGY 登录态已过期，请先运行 agy 重新登录后刷新", "Local AGY login expired; run agy to re-sign in and refresh"), true)
         }
         var fields: [(String, String)] = [
             ("grant_type", "refresh_token"),
@@ -1444,7 +1529,7 @@ public struct AgyNativeProbe: Sendable {
         )
         let (data, err, status) = await executePinnedJSON(
             req,
-            errorPrefix: "刷新本机 AGY 登录态失败：",
+            errorPrefix: lang.pick("刷新本机 AGY 登录态失败：", "Failed to refresh local AGY login: "),
             httpErrorFormatter: { code in httpErrorReason(code: code, source: "local", oauth: true) }
         )
         if let err {
@@ -1452,7 +1537,7 @@ public struct AgyNativeProbe: Sendable {
             return (nil, err, isAuthRejection)
         }
         guard let data else {
-            return (nil, "刷新本机 AGY 登录态失败：接口返回格式异常", false)
+            return (nil, lang.pick("刷新本机 AGY 登录态失败：接口返回格式异常", "Failed to refresh local AGY login: unexpected response format"), false)
         }
         let (parsed, parseErr) = parseAndVerifyRefreshResponse(data, now: now)
         return (parsed, parseErr, false)
@@ -1462,9 +1547,10 @@ public struct AgyNativeProbe: Sendable {
         _ data: [String: Any],
         now: Date
     ) -> (RefreshedOAuthToken?, String?) {
+        let lang = L10n.current()
         guard let accessToken = NativeProbeSupport.nonEmptyTrimmed(data["access_token"]),
               !Self.containsControlCharacters(accessToken) else {
-            return (nil, "刷新本机 AGY 登录态失败：接口未返回有效访问令牌")
+            return (nil, lang.pick("刷新本机 AGY 登录态失败：接口未返回有效访问令牌", "Failed to refresh local AGY login: no valid access token returned"))
         }
 
         let nowEpoch = now.timeIntervalSince1970
@@ -1474,7 +1560,7 @@ public struct AgyNativeProbe: Sendable {
         if let rawExpiresIn = data["expires_in"], !(rawExpiresIn is NSNull) {
             guard let seconds = NativeProbeSupport.checkedPositiveIntSeconds(rawExpiresIn, multiplier: 1.0),
                   seconds <= Self.maxRefreshExpiresInSeconds else {
-                return (nil, "刷新本机 AGY 登录态失败：接口返回的令牌过期元数据无效")
+                return (nil, lang.pick("刷新本机 AGY 登录态失败：接口返回的令牌过期元数据无效", "Failed to refresh local AGY login: invalid token expiry metadata"))
             }
             parsedExpiresIn = seconds
         }
@@ -1486,7 +1572,7 @@ public struct AgyNativeProbe: Sendable {
                   epoch.isFinite,
                   epoch > nowEpoch,
                   epoch <= maxExpiryEpoch else {
-                return (nil, "刷新本机 AGY 登录态失败：接口返回的令牌过期元数据无效")
+                return (nil, lang.pick("刷新本机 AGY 登录态失败：接口返回的令牌过期元数据无效", "Failed to refresh local AGY login: invalid token expiry metadata"))
             }
             explicitExpiries.append(epoch)
         }
@@ -1497,7 +1583,7 @@ public struct AgyNativeProbe: Sendable {
             let computedEpoch = nowEpoch + TimeInterval(expiresIn)
             let chosenEpoch = explicitExpiries.min().map { min(computedEpoch, $0) } ?? computedEpoch
             guard chosenEpoch.isFinite, chosenEpoch > nowEpoch else {
-                return (nil, "刷新本机 AGY 登录态失败：接口返回的令牌过期元数据无效")
+                return (nil, lang.pick("刷新本机 AGY 登录态失败：接口返回的令牌过期元数据无效", "Failed to refresh local AGY login: invalid token expiry metadata"))
             }
             finalExpiryEpoch = chosenEpoch
             finalExpiresInSeconds = max(
@@ -1510,19 +1596,19 @@ public struct AgyNativeProbe: Sendable {
                   let derivedSeconds = NativeProbeSupport.checkedInt(fromTruncating: delta),
                   derivedSeconds >= 1,
                   derivedSeconds <= Self.maxRefreshExpiresInSeconds else {
-                return (nil, "刷新本机 AGY 登录态失败：接口返回的令牌过期元数据无效")
+                return (nil, lang.pick("刷新本机 AGY 登录态失败：接口返回的令牌过期元数据无效", "Failed to refresh local AGY login: invalid token expiry metadata"))
             }
             finalExpiryEpoch = explicitMin
             finalExpiresInSeconds = derivedSeconds
         } else {
-            return (nil, "刷新本机 AGY 登录态失败：接口未返回有效的令牌过期元数据")
+            return (nil, lang.pick("刷新本机 AGY 登录态失败：接口未返回有效的令牌过期元数据", "Failed to refresh local AGY login: missing valid token expiry metadata"))
         }
 
         var rotatedRefreshToken: String?
         if let rawRefresh = data["refresh_token"], !(rawRefresh is NSNull) {
             guard let rt = NativeProbeSupport.nonEmptyTrimmed(rawRefresh),
                   !Self.containsControlCharacters(rt) else {
-                return (nil, "刷新本机 AGY 登录态失败：接口返回的刷新令牌格式异常")
+                return (nil, lang.pick("刷新本机 AGY 登录态失败：接口返回的刷新令牌格式异常", "Failed to refresh local AGY login: malformed refresh token"))
             }
             rotatedRefreshToken = rt
         }
@@ -1662,23 +1748,24 @@ public struct AgyNativeProbe: Sendable {
         httpErrorFormatter: (Int) -> String
     ) async -> ([String: Any]?, String?, Int?) {
         let response: NativeHTTPResponse
+        let lang = L10n.current()
         do {
             response = try await transport.send(request)
         } catch let error as NativeHTTPError {
             switch error {
             case .nonOfficialURL:
-                return (nil, "\(errorPrefix)响应最终地址不是官方域名，已拒绝使用", nil)
+                return (nil, errorPrefix + lang.pick("响应最终地址不是官方域名，已拒绝使用", "Response URL is not an official host; rejected"), nil)
             case .redirected(let code):
                 return (nil, SecretRedactor.redact(httpErrorFormatter(code)), code)
             case .responseTooLarge(let declared):
                 if let declared {
-                    return (nil, "\(errorPrefix)响应体过大（\(declared) 字节），已拒绝读取", nil)
+                    return (nil, errorPrefix + lang.pick("响应体过大（\(declared) 字节），已拒绝读取", "Response body too large (\(declared) bytes); rejected"), nil)
                 }
-                return (nil, "\(errorPrefix)响应体超过 1MB 上限，已拒绝读取", nil)
+                return (nil, errorPrefix + lang.pick("响应体超过 1MB 上限，已拒绝读取", "Response body exceeds 1MB limit; rejected"), nil)
             case .timedOut:
-                return (nil, "\(errorPrefix)请求超时或中断", nil)
+                return (nil, errorPrefix + lang.pick("请求超时或中断", "Request timed out or interrupted"), nil)
             case .network(let reason):
-                return (nil, SecretRedactor.redact("\(errorPrefix)网络不可用（\(reason)）"), nil)
+                return (nil, SecretRedactor.redact(errorPrefix + lang.pick("网络不可用（\(reason)）", "Network unavailable (\(reason))")), nil)
             }
         } catch {
             return (nil, SecretRedactor.redact("\(errorPrefix)\(error.localizedDescription)"), nil)
@@ -1686,19 +1773,19 @@ public struct AgyNativeProbe: Sendable {
 
         if let finalURL = response.finalURL,
            !NativeProbeSupport.isPinnedHTTPSURL(finalURL, expectedHost: request.expectedHost) {
-            return (nil, "\(errorPrefix)响应最终地址不是官方域名，已拒绝使用", nil)
+            return (nil, errorPrefix + lang.pick("响应最终地址不是官方域名，已拒绝使用", "Response URL is not an official host; rejected"), nil)
         }
         if response.statusCode != 200 {
             return (nil, SecretRedactor.redact(httpErrorFormatter(response.statusCode)), response.statusCode)
         }
         if response.body.count > request.maxBytes {
-            return (nil, "\(errorPrefix)响应体超过 1MB 上限，已拒绝读取", nil)
+            return (nil, errorPrefix + lang.pick("响应体超过 1MB 上限，已拒绝读取", "Response body exceeds 1MB limit; rejected"), nil)
         }
         guard let obj = try? JSONSerialization.jsonObject(with: response.body) else {
-            return (nil, "\(errorPrefix)接口返回不是合法 JSON", nil)
+            return (nil, errorPrefix + lang.pick("接口返回不是合法 JSON", "Endpoint response is not valid JSON"), nil)
         }
         guard let dict = obj as? [String: Any] else {
-            return (nil, "\(errorPrefix)接口返回格式异常", nil)
+            return (nil, errorPrefix + lang.pick("接口返回格式异常", "Unexpected endpoint response format"), nil)
         }
         return (dict, nil, 200)
     }
@@ -1761,9 +1848,10 @@ public struct AgyNativeProbe: Sendable {
     }
 
     private func usedPercent(from bucket: [String: Any], label: String, warnings: inout [String]) -> Double? {
+        let lang = L10n.current()
         if let rawRem = bucket["remainingFraction"], !(rawRem is NSNull) {
             guard let rem = NativeProbeSupport.finiteDouble(rawRem), rem >= 0.0, rem <= 1.0 else {
-                warnings.append("\(label)的 remainingFraction 数值异常，已置空")
+                warnings.append(lang.pick("\(label)的 remainingFraction 数值异常，已置空", "Invalid remainingFraction for \(label); cleared"))
                 return nil
             }
             return ((1.0 - rem) * 100.0 * 100.0).rounded() / 100.0
@@ -1771,7 +1859,7 @@ public struct AgyNativeProbe: Sendable {
         for key in ["usedPercent", "used_percent"] {
             if let rawPct = bucket[key], !(rawPct is NSNull) {
                 guard let pct = NativeProbeSupport.finiteDouble(rawPct), pct >= 0.0, pct <= 100.0 else {
-                    warnings.append("\(label)的 used_percent 数值异常，已置空")
+                    warnings.append(lang.pick("\(label)的 used_percent 数值异常，已置空", "Invalid used_percent for \(label); cleared"))
                     return nil
                 }
                 return (pct * 100.0).rounded() / 100.0
@@ -1785,10 +1873,11 @@ public struct AgyNativeProbe: Sendable {
             let usedPercent: Double?
             let resetsEpoch: TimeInterval?
         }
+        let lang = L10n.current()
         let nowEpoch = now.timeIntervalSince1970
         let specs: [(id: String, label: String, seconds: Int)] = [
-            ("5h", "5 小时", 18_000),
-            ("7d", "7 天", 604_800),
+            ("5h", L10n.localizedWindowLabel(id: "5h", rawLabel: nil, lang), 18_000),
+            ("7d", L10n.localizedWindowLabel(id: "7d", rawLabel: nil, lang), 604_800),
         ]
         var grouped: [String: [Candidate]] = ["5h": [], "7d": []]
 
@@ -1827,7 +1916,10 @@ public struct AgyNativeProbe: Sendable {
 
             let expired = chosen.resetsEpoch.map { $0 < nowEpoch } ?? false
             if expired, let resetsEpoch = chosen.resetsEpoch {
-                warnings.append("\(spec.label)窗口已于 \(NativeProbeSupport.humanAge(seconds: nowEpoch - resetsEpoch))重置")
+                warnings.append(lang.pick(
+                    "\(spec.label)窗口已于 \(NativeProbeSupport.humanAge(seconds: nowEpoch - resetsEpoch))重置",
+                    "\(spec.label) window reset \(NativeProbeSupport.humanAge(seconds: nowEpoch - resetsEpoch))"
+                ))
             }
             windows.append(
                 ProbeWindow(
@@ -1843,11 +1935,11 @@ public struct AgyNativeProbe: Sendable {
         }
 
         if windows.isEmpty {
-            warnings.append("AGY 接口未返回 5 小时或 7 天配额窗口")
+            warnings.append(lang.pick("AGY 接口未返回 5 小时或 7 天配额窗口", "AGY endpoint did not return 5h or 7d quota windows"))
         } else {
             let present = Set(windows.map(\.id))
-            if !present.contains("5h") { warnings.append("AGY 接口未返回 5 小时配额窗口") }
-            if !present.contains("7d") { warnings.append("AGY 接口未返回 7 天配额窗口") }
+            if !present.contains("5h") { warnings.append(lang.pick("AGY 接口未返回 5 小时配额窗口", "AGY endpoint did not return 5h quota window")) }
+            if !present.contains("7d") { warnings.append(lang.pick("AGY 接口未返回 7 天配额窗口", "AGY endpoint did not return 7d quota window")) }
         }
         return windows
     }
@@ -1935,15 +2027,16 @@ public struct AgyNativeProbe: Sendable {
             }
         }
 
+        let lang = L10n.current()
         var warnings: [String] = []
         if truncatedCount > 0 {
-            warnings.append("今日 tokens 仅扫描了 \(truncatedCount) 个大日志的末尾 4MB，统计可能不完整")
+            warnings.append(lang.pick("今日 tokens 仅扫描了 \(truncatedCount) 个大日志的末尾 4MB，统计可能不完整", "Today's tokens scanned only the last 4MB of \(truncatedCount) large log(s); total may be incomplete"))
         }
         if invalidCount > 0 {
-            warnings.append("今日 tokens 存在 \(invalidCount) 条异常或溢出数值记录，已跳过")
+            warnings.append(lang.pick("今日 tokens 存在 \(invalidCount) 条异常或溢出数值记录，已跳过", "Skipped \(invalidCount) invalid or overflowing today-token record(s)"))
         }
         if overflowed {
-            warnings.append("今日 tokens 累计值超出整数上限，已置空")
+            warnings.append(lang.pick("今日 tokens 累计值超出整数上限，已置空", "Today's token total exceeded integer limit; cleared"))
             return (nil, warnings)
         }
         return (found ? total : nil, warnings)

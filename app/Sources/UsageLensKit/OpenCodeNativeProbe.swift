@@ -11,7 +11,7 @@ public struct OpenCodeNativeProbe: Sendable {
     ) async -> ProbeReport {
         ProbeReport(
             provider: ProviderCatalog.opencode,
-            failure: "OpenCode 暂未接入原生用量探针",
+            failure: L10n.openCodeNotIntegrated(),
             finishedAt: now,
             isMissingProbe: true,
             duration: 0

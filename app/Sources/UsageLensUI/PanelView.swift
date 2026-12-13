@@ -9,7 +9,9 @@ public struct PanelView: View {
     @Environment(\.displayScaleMetrics) private var metrics
     @AppStorage("usageLens.theme") private var themeRawValue = UsageLensTheme.system.rawValue
     @AppStorage("usageLens.providers") private var providerIDs = ProviderCatalog.defaultActiveIDs.joined(separator: ",")
+    @AppStorage(AppLanguage.userDefaultsKey) private var languageRawValue = AppLanguage.system.rawValue
     @ObservedObject private var themeSignal = ThemeChangeSignal.shared
+    @ObservedObject private var languageSignal = LanguageChangeSignal.shared
     private let showSettings: () -> Void
     private let showAbout: () -> Void
 
@@ -50,8 +52,8 @@ public struct PanelView: View {
         .background(selectedTheme.panelBackground)
         .tint(selectedTheme.accent)
         .preferredColorScheme(selectedTheme.colorScheme)
-        // revision 变化 → 整棵子树重建，SwiftUI 用新 colorScheme 重渲文字/卡片。
-        .id("panel-\(selectedTheme.rawValue)-\(themeSignal.revision)")
+        // revision 变化 → 整棵子树重建，SwiftUI 用新 colorScheme/语言 重渲文字/卡片。
+        .id("panel-\(selectedTheme.rawValue)-\(themeSignal.revision)-\(languageRawValue)-\(languageSignal.revision)")
         .background(ThemeHostBridge())
         .onChange(of: providerIDs) { _, _ in
             let active = ProviderCatalog.active
@@ -98,6 +100,8 @@ struct ProviderTabBar: View {
                         Text(provider.displayName)
                             .font(metrics.font(12, weight: isSelected ? .semibold : .medium))
                             .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                     }
                     .padding(.horizontal, metrics.scaledSpacing(9))
                     .padding(.vertical, metrics.scaledSpacing(6))
@@ -108,7 +112,7 @@ struct ProviderTabBar: View {
                     .contentShape(RoundedRectangle(cornerRadius: tabCorner, style: .continuous))
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("\(provider.displayName) 用量")
+                .accessibilityLabel(L10n.providerUsageAccessibility(provider.displayName))
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
             Spacer(minLength: 0)
@@ -139,6 +143,10 @@ struct ProviderDetailView: View {
                 warning.contains("登录态")
                 || warning.contains("钥匙串")
                 || warning.contains("凭据")
+                || warning.localizedCaseInsensitiveContains("login")
+                || warning.localizedCaseInsensitiveContains("auth")
+                || warning.localizedCaseInsensitiveContains("keychain")
+                || warning.localizedCaseInsensitiveContains("credential")
             )
         }
     }
@@ -166,7 +174,9 @@ struct ProviderDetailView: View {
 
     private var displayedWarnings: [String] {
         if needsAccountConfiguration {
-            return state.visibleWarnings.filter { !$0.contains("请先在配置中提供") }
+            return state.visibleWarnings.filter {
+                !$0.contains("请先在配置中提供") && !$0.localizedCaseInsensitiveContains("configure")
+            }
         }
         if isAgyAuthEmptyState, let diagnostic = agyAuthDiagnosticWarning {
             return state.visibleWarnings.filter { $0 != diagnostic }
@@ -219,7 +229,7 @@ struct ProviderDetailView: View {
     }
 
     internal var displayedAccountText: String {
-        maskedAccountLabel ?? (isAgyProvider ? "未检测到 AGY 账号" : "未提供账号")
+        maskedAccountLabel ?? (isAgyProvider ? L10n.noAgyAccountDetected() : L10n.noAccountProvided())
     }
 
     private var header: some View {
@@ -256,7 +266,7 @@ struct ProviderDetailView: View {
     private var loadingRow: some View {
         HStack(spacing: metrics.scaledSpacing(7)) {
             ProgressView().controlSize(.small)
-            Text("读取探针…").font(metrics.font(11)).foregroundStyle(.secondary)
+            Text(L10n.readingProbe()).font(metrics.font(11)).foregroundStyle(.secondary)
             Spacer(minLength: 0)
         }
         .padding(.vertical, metrics.scaledSpacing(18))
@@ -273,8 +283,8 @@ struct ProviderDetailView: View {
     // 没有窗口概念的服务（例如 DeepSeek）或 AGY 缺少实时配额时，不画进度条，只说明。
     internal var noWindowText: String {
         isAgyProvider
-            ? "暂无 AGY 实时窗口配额（终端运行 agy acp --login 登录后点击刷新，无需复制 token）"
-            : "该服务无窗口配额"
+            ? L10n.noAgyLiveQuota()
+            : L10n.noWindowQuota()
     }
 
     private var noWindowCaption: some View {
@@ -318,7 +328,7 @@ struct ProviderDetailView: View {
                 Button {
                     showSettings()
                 } label: {
-                    Text("前往配置")
+                    Text(L10n.openSettings())
                         .font(metrics.font(11, weight: .semibold))
                         .padding(.horizontal, metrics.scaledSpacing(12))
                         .padding(.vertical, metrics.scaledSpacing(5))
@@ -328,12 +338,12 @@ struct ProviderDetailView: View {
                 }
                 .buttonStyle(.plain)
                 .padding(.top, metrics.scaledSpacing(4))
-                .accessibilityLabel("前往配置 \(state.provider.displayName) 账号")
+                .accessibilityLabel(L10n.openSettingsAccessibility(state.provider.displayName))
             } else if isAgyAuthEmptyState {
                 Button {
                     refreshProvider(state.provider)
                 } label: {
-                    Text("重新检测 AGY")
+                    Text(L10n.recheckAgy())
                         .font(metrics.font(11, weight: .semibold))
                         .padding(.horizontal, metrics.scaledSpacing(12))
                         .padding(.vertical, metrics.scaledSpacing(5))
@@ -343,7 +353,7 @@ struct ProviderDetailView: View {
                 }
                 .buttonStyle(.plain)
                 .padding(.top, metrics.scaledSpacing(4))
-                .accessibilityLabel("重新检测 AGY 登录态并刷新")
+                .accessibilityLabel(L10n.recheckAgyAccessibility())
             }
         }
         .frame(maxWidth: .infinity)
@@ -354,32 +364,33 @@ struct ProviderDetailView: View {
 
     internal var emptyTitle: String {
         if state.status == .incompatible {
-            return "探针输出格式不兼容"
+            return L10n.incompatibleProbeOutput()
         }
         if state.isMissingProbe && state.provider.id == ProviderCatalog.opencode.id {
-            return "OpenCode 暂未接入原生用量探针"
+            return L10n.openCodeNotIntegratedTitle()
         }
         if needsAccountConfiguration {
-            return "未检测到 \(state.provider.displayName) 登录态"
+            return L10n.noLoginDetectedTitle(state.provider.displayName)
         }
         if isAgyAuthEmptyState {
             if let failure = state.failureReason {
                 if failure.contains("HTTP 403") {
-                    return "AGY 访问被服务端拒绝"
+                    return L10n.agyAccessDeniedTitle()
                 }
-                return "AGY 登录态已过期或不可用"
+                return L10n.agyAuthExpiredTitle()
             }
             if let warning = agyAuthDiagnosticWarning {
-                if warning.contains("隔离") {
-                    return "AGY 登录态检测已跳过"
+                if warning.contains("隔离") || warning.localizedCaseInsensitiveContains("isolated") {
+                    return L10n.agyAuthSkippedTitle()
                 }
-                if warning.contains("钥匙串") && !warning.contains("未找到") {
-                    return "无法读取 AGY 钥匙串凭据"
+                if (warning.contains("钥匙串") && !warning.contains("未找到"))
+                    || (warning.localizedCaseInsensitiveContains("keychain") && !warning.localizedCaseInsensitiveContains("not found")) {
+                    return L10n.agyKeychainUnreadableTitle()
                 }
             }
-            return "未检测到 AGY 登录态"
+            return L10n.agyNoLoginTitle()
         }
-        return "无数据"
+        return L10n.noDataTitle()
     }
 
     internal var emptyReason: String? {
@@ -387,50 +398,52 @@ struct ProviderDetailView: View {
             return state.failureReason?
                 .replacingOccurrences(of: "探针输出格式不兼容（", with: "")
                 .replacingOccurrences(of: "）", with: "")
+                .replacingOccurrences(of: "Incompatible probe output (", with: "")
+                .replacingOccurrences(of: ")", with: "")
         }
         if state.isMissingProbe {
             if state.provider.id == ProviderCatalog.opencode.id {
-                return "当前为预留标签，OpenCode 暂未接入原生用量探针（无需填写 token）；如暂不需要，可在右下角「配置 → 模型厂商」中移除该标签。"
+                return L10n.openCodeReservedReason()
             }
-            return "未安装探针 \(state.provider.probeRelativePath)"
+            return L10n.probeNotInstalled(state.provider.probeRelativePath)
         }
         if let failure = state.failureReason {
             return failure
         }
-        guard state.hasLoaded else { return "正在读取探针" }
+        guard state.hasLoaded else { return L10n.readingProbe() }
         if needsAccountConfiguration {
-            return "首次使用：在终端运行 gemini 并选择浏览器 Google 登录，将自动复用 ~/.gemini/oauth_creds.json，通常无需手动 token；完成后点击左下角「刷新」。"
+            return L10n.geminiEmptyReason()
         }
         if isAgyAuthEmptyState {
-            return agyAuthDiagnosticWarning
-                ?? "未检测到本机 AGY 登录态，暂时无法获取 5 小时与 7 天实时配额。"
+            return agyAuthDiagnosticWarning ?? L10n.agyEmptyReasonFallback()
         }
         switch state.provider.id {
         case ProviderCatalog.codex.id:
-            return "首次使用：请先在终端运行 codex 登录并使用以生成本地记录，再点击左下角「刷新」。"
+            return L10n.codexEmptyReason()
         case ProviderCatalog.opencode.id:
-            return "当前为预留标签，OpenCode 暂未接入原生用量探针（无需填写 token）；如暂不需要，可在右下角「配置 → 模型厂商」中移除该标签。"
+            return L10n.openCodeReservedReason()
         case ProviderCatalog.deepseek.id:
-            return "官方余额需在配置页验证并保存 API Key；本地花费为估算值，缺少本地记录时显示无数据。"
+            return L10n.deepSeekEmptyReason()
         default:
-            return "探针没有返回窗口数据"
+            return L10n.noWindowDataReturned()
         }
     }
 
     internal var emptyGuidanceHint: String? {
         if needsAccountConfiguration {
-            return "如果你使用的是 Antigravity，请切换到顶部「AGY」标签页（若缺少 AGY，点击右下角「配置 → 添加模型厂商 → 添加 AGY」）；也可点击下方按钮进行可选高级手动覆盖。"
+            return L10n.geminiGuidanceHint()
         }
         if isAgyAuthEmptyState {
             if let warning = agyAuthDiagnosticWarning {
-                if warning.contains("隔离") {
-                    return "当前处于隔离环境，已跳过本机钥匙串；在正常桌面环境中于终端运行 agy acp --login（或 agy）完成浏览器 Google 登录后，返回点击「重新检测 AGY」（无需手动复制 OAuth token）。"
+                if warning.contains("隔离") || warning.localizedCaseInsensitiveContains("isolated") {
+                    return L10n.agyIsolatedGuidanceHint()
                 }
-                if warning.contains("钥匙串") && !warning.contains("未找到") {
-                    return "请先解锁 macOS 登录钥匙串并允许访问，或在终端运行 agy acp --login（或 agy）完成浏览器 Google 登录；将自动复用本机 AGY 登录态，无需手动复制 OAuth token，完成后点击「重新检测 AGY」。"
+                if (warning.contains("钥匙串") && !warning.contains("未找到"))
+                    || (warning.localizedCaseInsensitiveContains("keychain") && !warning.localizedCaseInsensitiveContains("not found")) {
+                    return L10n.agyKeychainGuidanceHint()
                 }
             }
-            return "使用步骤：在终端运行 agy acp --login（或 agy）完成浏览器 Google 登录，将自动复用本机 AGY 登录态，无需手动复制 OAuth token；完成后点击「重新检测 AGY」。"
+            return L10n.agyDefaultGuidanceHint()
         }
         return nil
     }
@@ -439,26 +452,26 @@ struct ProviderDetailView: View {
         HStack(spacing: metrics.scaledSpacing(8)) {
             if let balance = state.envelope?.balance {
                 MetricTile(
-                    title: "余额",
-                    value: UsageFormat.money(balance.amount, currency: balance.currency) ?? "未知",
+                    title: L10n.metricBalance(),
+                    value: UsageFormat.money(balance.amount, currency: balance.currency) ?? L10n.unknown(),
                     note: UsageFormat.sourceLabel(balance.source)
                 )
             } else if state.envelope != nil {
-                MetricTile(title: "余额", value: "未知", note: "未获取")
+                MetricTile(title: L10n.metricBalance(), value: L10n.unknown(), note: L10n.metricNotFetched())
             }
 
             if let spend = state.envelope?.spend {
                 if spend.today != nil {
                     MetricTile(
-                        title: "今日花费",
-                        value: UsageFormat.money(spend.today, currency: spend.currency) ?? "未知",
+                        title: L10n.metricTodaySpend(),
+                        value: UsageFormat.money(spend.today, currency: spend.currency) ?? L10n.unknown(),
                         note: UsageFormat.sourceLabel(spend.source)
                     )
                 }
                 if spend.window != nil {
                     MetricTile(
-                        title: "近 7 天花费",
-                        value: UsageFormat.money(spend.window, currency: spend.currency) ?? "未知",
+                        title: L10n.metric7DaySpend(),
+                        value: UsageFormat.money(spend.window, currency: spend.currency) ?? L10n.unknown(),
                         note: UsageFormat.sourceLabel(spend.source)
                     )
                 }
@@ -466,7 +479,7 @@ struct ProviderDetailView: View {
 
             if let usage = state.envelope?.usage, usage.todayTokens != nil {
                 MetricTile(
-                    title: "今日 tokens",
+                    title: L10n.metricTodayTokens(),
                     value: UsageFormat.tokenCount(usage.todayTokens),
                     note: UsageFormat.sourceLabel(usage.source)
                 )
@@ -497,9 +510,12 @@ struct ProviderDetailView: View {
     }
 
     private var staleTitle: String {
-        guard let date = state.lastDataAt else { return "探针失败，显示上次成功值" }
-        let phrase = UsageFormat.updatedText(at: date).replacingOccurrences(of: "更新", with: "")
-        return "探针失败，显示\(phrase)的上次成功值"
+        guard let date = state.lastDataAt else { return L10n.staleBannerTitleFallback() }
+        let phrase = UsageFormat.updatedText(at: date)
+            .replacingOccurrences(of: "更新", with: "")
+            .replacingOccurrences(of: "Updated ", with: "")
+            .trimmingCharacters(in: .whitespaces)
+        return L10n.staleBannerTitle(relativePhrase: phrase)
     }
 
     private var warningsList: some View {
@@ -546,12 +562,15 @@ struct WindowRowView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: metrics.scaledSpacing(7)) {
             HStack(alignment: .firstTextBaseline, spacing: metrics.scaledSpacing(8)) {
-                Text(window.label ?? window.id)
+                Text(UsageFormat.windowLabel(window))
                     .font(metrics.font(12, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                 Spacer(minLength: 0)
                 Text(UsageFormat.usedText(window.usedPercent))
                     .font(metrics.font(12, weight: .semibold))
                     .monospacedDigit()
+                    .lineLimit(1)
                     .foregroundStyle(percentTint)
             }
 
@@ -568,7 +587,7 @@ struct WindowRowView: View {
                 } else if let reset = UsageFormat.resetCountdown(until: window.resetsAt) {
                     Text(reset)
                 } else {
-                    Text("重置时间未知").foregroundStyle(.tertiary)
+                    Text(L10n.resetTimeUnknown()).foregroundStyle(.tertiary)
                 }
                 Spacer(minLength: 0)
                 if let basis = UsageFormat.basisLabel(window.basis) {
@@ -632,6 +651,8 @@ struct MetricTile: View {
             Text(title)
                 .font(metrics.font(9.5, weight: .medium))
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
             Text(value)
                 .font(metrics.font(14, weight: .semibold))
                 .monospacedDigit()
@@ -641,6 +662,8 @@ struct MetricTile: View {
                 Text(note)
                     .font(metrics.font(9))
                     .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -669,6 +692,8 @@ struct FooterBar: View {
                 .font(metrics.font(10.5))
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
             aboutButton
             settingsButton
             quitButton
@@ -707,12 +732,12 @@ struct FooterBar: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("关于 usage-lens")
-        .accessibilityLabel("关于 usage-lens")
+        .help(L10n.aboutMenuHelp())
+        .accessibilityLabel(L10n.aboutMenuHelp())
     }
 
-    internal static let settingsHelpText = "配置（主题、添加模型厂商、查看使用说明）"
-    internal static let refreshHelpText = "重新检测登录态并刷新用量"
+    internal static var settingsHelpText: String { L10n.settingsHelp() }
+    internal static var refreshHelpText: String { L10n.refreshHelp() }
 
     private var settingsButton: some View {
         let buttonSize = metrics.scaledDimension(24, minimum: 20)
@@ -727,7 +752,7 @@ struct FooterBar: View {
         }
         .buttonStyle(.plain)
         .help(Self.settingsHelpText)
-        .accessibilityLabel("配置")
+        .accessibilityLabel(L10n.settingsAccessibility())
     }
 
     private var refreshButton: some View {
@@ -744,9 +769,11 @@ struct FooterBar: View {
                     Image(systemName: "checkmark")
                         .font(metrics.font(9.5, weight: .semibold))
                         .foregroundStyle(.green)
-                    Text("已刷新")
+                    Text(L10n.refreshedLabel())
                         .font(metrics.font(10.5, weight: .medium))
                         .foregroundStyle(.green)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                 } else {
                     Image(systemName: "arrow.clockwise")
                         .font(metrics.font(9.5, weight: .semibold))
@@ -757,8 +784,10 @@ struct FooterBar: View {
                                 : .default,
                             value: store.isRefreshing
                         )
-                    Text(store.isRefreshing ? "刷新中" : "刷新")
+                    Text(store.isRefreshing ? L10n.refreshingLabel() : L10n.refreshLabel())
                         .font(metrics.font(10.5, weight: .medium))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
             }
             .padding(.horizontal, metrics.scaledSpacing(9))
@@ -782,6 +811,6 @@ struct FooterBar: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("退出 usage-lens")
+        .help(L10n.quitHelp())
     }
 }

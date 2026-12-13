@@ -280,10 +280,10 @@ public enum GeminiAccountStore {
         runner: ProbeRunner = ProbeRunner()
     ) async -> String? {
         let email = rawEmail.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !email.isEmpty else { return "Gemini 账号邮箱不能为空" }
+        guard !email.isEmpty else { return L10n.geminiEmailEmpty() }
 
         let token = rawToken.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !token.isEmpty else { return "访问令牌不能为空" }
+        guard !token.isEmpty else { return L10n.accessTokenEmpty() }
 
         var overrides: [String: String] = [
             "GEMINI_ACCOUNT_EMAIL": email,
@@ -302,13 +302,16 @@ public enum GeminiAccountStore {
               !report.isMissingProbe,
               !report.isIncompatibleSchema,
               let envelope = report.envelope else {
-            return report.failure ?? report.warnings.first ?? "Gemini 账号验证失败，请检查后重试"
+            return report.failure ?? report.warnings.first ?? L10n.geminiValidationFailed()
         }
 
-        let hasAccountPrompt = report.warnings.contains { $0.contains("请先在配置中提供 Gemini 账号") }
+        let hasAccountPrompt = report.warnings.contains {
+            $0.contains("请先在配置中提供 Gemini 账号")
+                || $0.localizedCaseInsensitiveContains("configure a Gemini account")
+        }
         let verified = !envelope.windows.isEmpty || (envelope.account?.label != nil && !hasAccountPrompt)
         guard verified else {
-            return report.warnings.first ?? "Gemini 账号验证失败，请检查后重试"
+            return report.warnings.first ?? L10n.geminiValidationFailed()
         }
         return nil
     }
@@ -322,11 +325,11 @@ public enum GeminiAccountStoreError: LocalizedError, Equatable {
     public var errorDescription: String? {
         switch self {
         case .emptyEmail:
-            "Gemini 账号邮箱不能为空"
+            L10n.geminiEmailEmpty()
         case .emptyAccessToken:
-            "访问令牌不能为空"
+            L10n.accessTokenEmpty()
         case .keychain(let status):
-            "无法访问 macOS 钥匙串（错误码 \(status)）"
+            L10n.keychainAccessError(status)
         }
     }
 }

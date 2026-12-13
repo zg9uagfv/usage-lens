@@ -5,12 +5,16 @@ import UsageLensKit
 /// 没有任何可用百分比时只留图标 —— 不编造数字。
 public struct MenuBarLabel: View {
     @ObservedObject private var store: UsageStore
+    @AppStorage(AppLanguage.userDefaultsKey) private var languageRawValue = AppLanguage.system.rawValue
+    @ObservedObject private var languageSignal = LanguageChangeSignal.shared
 
     public init(store: UsageStore) {
         self.store = store
     }
 
     public var body: some View {
+        let _ = languageRawValue
+        let _ = languageSignal.revision
         if let tension = store.mostTense {
             HStack(spacing: 4) {
                 Image(systemName: "speedometer")
@@ -20,10 +24,10 @@ public struct MenuBarLabel: View {
                     .monospacedDigit()
                     .lineLimit(1)
             }
-            .help("\(tension.fullLabel) · 点击查看全部 provider")
+            .help(L10n.menuBarTooltip(tension.fullLabel))
         } else {
             Image(systemName: "speedometer")
-                .help("usage-lens · 暂无数据")
+                .help(L10n.menuBarNoDataTooltip())
         }
     }
 }

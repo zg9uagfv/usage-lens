@@ -432,6 +432,22 @@ enum Fixtures {
 /// 本机没有屏幕录制权限，用 ImageRenderer 把真实 SwiftUI 视图渲染成 PNG 作为验收物。
 @MainActor
 final class PanelRenderTests: XCTestCase {
+    nonisolated(unsafe) private var previousLanguage: String?
+
+    nonisolated override func setUp() {
+        super.setUp()
+        previousLanguage = UserDefaults.standard.string(forKey: AppLanguage.userDefaultsKey)
+        UserDefaults.standard.set(AppLanguage.zhHans.rawValue, forKey: AppLanguage.userDefaultsKey)
+    }
+
+    nonisolated override func tearDown() {
+        if let previousLanguage {
+            UserDefaults.standard.set(previousLanguage, forKey: AppLanguage.userDefaultsKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: AppLanguage.userDefaultsKey)
+        }
+        super.tearDown()
+    }
     private var outputDirectory: URL {
         URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
             .appendingPathComponent(".preview", isDirectory: true)
@@ -1646,5 +1662,136 @@ final class PanelRenderTests: XCTestCase {
         let nextBgCalls = await probe.drainCalls()
         XCTAssertEqual(nextBgCalls.count, 4)
         XCTAssertTrue(nextBgCalls.allSatisfy { !$0.allowInteractiveKeychain })
+    }
+
+    func testBilingualEnglishAndChineseRenderAndLayout() async throws {
+        let launchAtLogin = LaunchAtLoginManager()
+        let profiles: [(String, DisplayScaleMetrics)] = [
+            ("compact", DisplayScaleMetrics.make(displaySize: CGSize(width: 1024, height: 768))),
+            ("standard", DisplayScaleMetrics.make(displaySize: CGSize(width: 1440, height: 900), physicalSizeMM: CGSize(width: 286, height: 179))),
+        ]
+
+        let codexStore = makeStore(
+            SequencedProbeProvider([ProviderCatalog.codex: [Fixtures.codexReport()]]),
+            selected: ProviderCatalog.codex
+        )
+        await codexStore.refreshAll()
+
+        let deepseekStore = makeStore(
+            SequencedProbeProvider([ProviderCatalog.deepseek: [Fixtures.deepseekReport()]]),
+            selected: ProviderCatalog.deepseek
+        )
+        await deepseekStore.refreshAll()
+
+        let geminiNeedsStore = makeStore(
+            SequencedProbeProvider([ProviderCatalog.gemini: [Fixtures.geminiNeedsAccountReport()]]),
+            selected: ProviderCatalog.gemini
+        )
+        await geminiNeedsStore.refreshAll()
+
+        let agyMissingStore = makeStore(
+            SequencedProbeProvider([ProviderCatalog.agy: [Fixtures.agyMissingAuthReport()]]),
+            selected: ProviderCatalog.agy
+        )
+        await agyMissingStore.refreshAll()
+
+        let staleStore = makeStore(
+            SequencedProbeProvider([ProviderCatalog.codex: [Fixtures.codexReport(), Fixtures.codexFailureReport()]]),
+            selected: ProviderCatalog.codex
+        )
+        await staleStore.refreshAll()
+        await staleStore.refreshAll()
+
+        for lang in [AppLanguage.en, AppLanguage.zhHans] {
+            UserDefaults.standard.set(lang.rawValue, forKey: AppLanguage.userDefaultsKey)
+            LanguageChangeSignal.shared.bump()
+
+            for theme in UsageLensTheme.allCases {
+                UserDefaults.standard.set(theme.rawValue, forKey: "usageLens.theme")
+                let nsAppearance = appearance(for: theme)
+
+                for (label, metrics) in profiles {
+                    let panelSize = CGSize(width: metrics.panelWidth, height: metrics.scaledDimension(360, minimum: 280))
+
+                    let (_, codexImg) = try renderHosted(
+                        PanelView(store: codexStore).environment(\.displayScaleMetrics, metrics),
+                        size: panelSize,
+                        appearance: nsAppearance,
+                        named: "34-bilingual-\(lang.rawValue)-codex-\(theme.rawValue)-\(label)"
+                    )
+                    assertNonBlankImage(codexImg, context: "bilingual-\(lang.rawValue)-codex-\(theme.rawValue)-\(label)")
+
+                    let (_, dsImg) = try renderHosted(
+                        PanelView(store: deepseekStore).environment(\.displayScaleMetrics, metrics),
+                        size: panelSize,
+                        appearance: nsAppearance,
+                        named: "35-bilingual-\(lang.rawValue)-deepseek-\(theme.rawValue)-\(label)"
+                    )
+                    assertNonBlankImage(dsImg, context: "bilingual-\(lang.rawValue)-deepseek-\(theme.rawValue)-\(label)")
+
+                    let (_, geminiImg) = try renderHosted(
+                        PanelView(store: geminiNeedsStore).environment(\.displayScaleMetrics, metrics),
+                        size: panelSize,
+                        appearance: nsAppearance,
+                        named: "36-bilingual-\(lang.rawValue)-gemini-needs-\(theme.rawValue)-\(label)"
+                    )
+                    assertNonBlankImage(geminiImg, context: "bilingual-\(lang.rawValue)-gemini-needs-\(theme.rawValue)-\(label)")
+
+                    let (_, agyImg) = try renderHosted(
+                        PanelView(store: agyMissingStore).environment(\.displayScaleMetrics, metrics),
+                        size: panelSize,
+                        appearance: nsAppearance,
+                        named: "37-bilingual-\(lang.rawValue)-agy-missing-\(theme.rawValue)-\(label)"
+                    )
+                    assertNonBlankImage(agyImg, context: "bilingual-\(lang.rawValue)-agy-missing-\(theme.rawValue)-\(label)")
+
+                    let (_, staleImg) = try renderHosted(
+                        PanelView(store: staleStore).environment(\.displayScaleMetrics, metrics),
+                        size: panelSize,
+                        appearance: nsAppearance,
+                        named: "38-bilingual-\(lang.rawValue)-codex-stale-\(theme.rawValue)-\(label)"
+                    )
+                    assertNonBlankImage(staleImg, context: "bilingual-\(lang.rawValue)-codex-stale-\(theme.rawValue)-\(label)")
+
+                    let settingsGemini = SettingsPanelView(
+                        launchAtLogin: launchAtLogin,
+                        hasSavedAPIKey: false,
+                        geminiCredentialSource: .unconfigured,
+                        initialExpandedProviderID: ProviderCatalog.gemini.id
+                    ).environment(\.displayScaleMetrics, metrics)
+                    let (_, settingsGeminiImg) = try renderHosted(
+                        settingsGemini,
+                        size: metrics.settingsWindowSize,
+                        appearance: nsAppearance,
+                        scrollToBottom: false,
+                        named: "39-bilingual-\(lang.rawValue)-settings-gemini-\(theme.rawValue)-\(label)"
+                    )
+                    assertNonBlankImage(settingsGeminiImg, context: "bilingual-\(lang.rawValue)-settings-gemini-\(theme.rawValue)-\(label)")
+
+                    let settingsDeepSeek = SettingsPanelView(
+                        launchAtLogin: launchAtLogin,
+                        hasSavedAPIKey: false,
+                        geminiCredentialSource: .unconfigured,
+                        initialExpandedProviderID: ProviderCatalog.deepseek.id
+                    ).environment(\.displayScaleMetrics, metrics)
+                    let (_, settingsDSImg) = try renderHosted(
+                        settingsDeepSeek,
+                        size: metrics.settingsWindowSize,
+                        appearance: nsAppearance,
+                        scrollToBottom: true,
+                        named: "40-bilingual-\(lang.rawValue)-settings-deepseek-\(theme.rawValue)-\(label)"
+                    )
+                    assertNonBlankImage(settingsDSImg, context: "bilingual-\(lang.rawValue)-settings-deepseek-\(theme.rawValue)-\(label)")
+
+                    let (_, aboutImg) = try renderHosted(
+                        AboutPanelView().environment(\.displayScaleMetrics, metrics),
+                        size: metrics.aboutWindowSize,
+                        appearance: nsAppearance,
+                        named: "41-bilingual-\(lang.rawValue)-about-\(theme.rawValue)-\(label)"
+                    )
+                    assertNonBlankImage(aboutImg, context: "bilingual-\(lang.rawValue)-about-\(theme.rawValue)-\(label)")
+                }
+            }
+        }
     }
 }

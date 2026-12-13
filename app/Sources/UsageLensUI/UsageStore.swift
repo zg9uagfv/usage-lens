@@ -203,7 +203,7 @@ public final class UsageStore: ObservableObject {
             }
             return detail
         }.joined(separator: " ")
-        let label = mostTense?.compactLabel ?? "(无数据，仅图标)"
+        let label = mostTense?.compactLabel ?? L10n.current().pick("(无数据，仅图标)", "(no data, icon only)")
         return SecretRedactor.redact("[usage-lens] menubar=\"\(label)\" \(details)")
     }
 

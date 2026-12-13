@@ -4,6 +4,22 @@ import XCTest
 @testable import UsageLensKit
 
 final class ProbeContractTests: XCTestCase {
+    private var previousLanguage: String?
+
+    override func setUp() {
+        super.setUp()
+        previousLanguage = UserDefaults.standard.string(forKey: AppLanguage.userDefaultsKey)
+        UserDefaults.standard.set(AppLanguage.zhHans.rawValue, forKey: AppLanguage.userDefaultsKey)
+    }
+
+    override func tearDown() {
+        if let previousLanguage {
+            UserDefaults.standard.set(previousLanguage, forKey: AppLanguage.userDefaultsKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: AppLanguage.userDefaultsKey)
+        }
+        super.tearDown()
+    }
     private let fullSample = """
     {
       "schema": "usage-lens/probe@1",
@@ -96,6 +112,22 @@ final class ProbeContractTests: XCTestCase {
 }
 
 final class ContractV2Tests: XCTestCase {
+    private var previousLanguage: String?
+
+    override func setUp() {
+        super.setUp()
+        previousLanguage = UserDefaults.standard.string(forKey: AppLanguage.userDefaultsKey)
+        UserDefaults.standard.set(AppLanguage.zhHans.rawValue, forKey: AppLanguage.userDefaultsKey)
+    }
+
+    override func tearDown() {
+        if let previousLanguage {
+            UserDefaults.standard.set(previousLanguage, forKey: AppLanguage.userDefaultsKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: AppLanguage.userDefaultsKey)
+        }
+        super.tearDown()
+    }
     func testDecodesObservedAtStaleAndExpired() throws {
         let json = """
         {"schema":"usage-lens/probe@1","provider":"codex",
@@ -139,6 +171,22 @@ final class ContractV2Tests: XCTestCase {
 }
 
 final class FormattingTests: XCTestCase {
+    private var previousLanguage: String?
+
+    override func setUp() {
+        super.setUp()
+        previousLanguage = UserDefaults.standard.string(forKey: AppLanguage.userDefaultsKey)
+        UserDefaults.standard.set(AppLanguage.zhHans.rawValue, forKey: AppLanguage.userDefaultsKey)
+    }
+
+    override func tearDown() {
+        if let previousLanguage {
+            UserDefaults.standard.set(previousLanguage, forKey: AppLanguage.userDefaultsKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: AppLanguage.userDefaultsKey)
+        }
+        super.tearDown()
+    }
     func testPercent() {
         XCTAssertEqual(UsageFormat.percent(33), "33%")
         XCTAssertEqual(UsageFormat.percent(41.4), "41%")
@@ -250,6 +298,22 @@ final class FormattingTests: XCTestCase {
 }
 
 final class SecretRedactorTests: XCTestCase {
+    private var previousLanguage: String?
+
+    override func setUp() {
+        super.setUp()
+        previousLanguage = UserDefaults.standard.string(forKey: AppLanguage.userDefaultsKey)
+        UserDefaults.standard.set(AppLanguage.zhHans.rawValue, forKey: AppLanguage.userDefaultsKey)
+    }
+
+    override func tearDown() {
+        if let previousLanguage {
+            UserDefaults.standard.set(previousLanguage, forKey: AppLanguage.userDefaultsKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: AppLanguage.userDefaultsKey)
+        }
+        super.tearDown()
+    }
     func testRedactsOpenAIKey() {
         let output = SecretRedactor.redact("调用失败 sk-abc123DEF456ghi789，请重试")
         XCTAssertTrue(output.contains("***"))
@@ -312,6 +376,22 @@ final class SecretRedactorTests: XCTestCase {
 }
 
 final class StateReducerTests: XCTestCase {
+    private var previousLanguage: String?
+
+    override func setUp() {
+        super.setUp()
+        previousLanguage = UserDefaults.standard.string(forKey: AppLanguage.userDefaultsKey)
+        UserDefaults.standard.set(AppLanguage.zhHans.rawValue, forKey: AppLanguage.userDefaultsKey)
+    }
+
+    override func tearDown() {
+        if let previousLanguage {
+            UserDefaults.standard.set(previousLanguage, forKey: AppLanguage.userDefaultsKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: AppLanguage.userDefaultsKey)
+        }
+        super.tearDown()
+    }
     private func envelope(percent: Double?) -> ProbeEnvelope {
         ProbeEnvelope(
             provider: "codex",
@@ -464,6 +544,22 @@ final class StateReducerTests: XCTestCase {
 }
 
 final class BlockingStateTests: XCTestCase {
+    private var previousLanguage: String?
+
+    override func setUp() {
+        super.setUp()
+        previousLanguage = UserDefaults.standard.string(forKey: AppLanguage.userDefaultsKey)
+        UserDefaults.standard.set(AppLanguage.zhHans.rawValue, forKey: AppLanguage.userDefaultsKey)
+    }
+
+    override func tearDown() {
+        if let previousLanguage {
+            UserDefaults.standard.set(previousLanguage, forKey: AppLanguage.userDefaultsKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: AppLanguage.userDefaultsKey)
+        }
+        super.tearDown()
+    }
     private func okState(percent: Double, resetsAt: Date? = nil, stale: Bool? = nil) -> ProviderState {
         var state = ProviderState(provider: ProviderCatalog.codex)
         let envelope = ProbeEnvelope(
@@ -549,6 +645,22 @@ final class BlockingStateTests: XCTestCase {
 }
 
 final class NativeProbeRuntimeTests: XCTestCase {
+    private var previousLanguage: String?
+
+    override func setUp() {
+        super.setUp()
+        previousLanguage = UserDefaults.standard.string(forKey: AppLanguage.userDefaultsKey)
+        UserDefaults.standard.set(AppLanguage.zhHans.rawValue, forKey: AppLanguage.userDefaultsKey)
+    }
+
+    override func tearDown() {
+        if let previousLanguage {
+            UserDefaults.standard.set(previousLanguage, forKey: AppLanguage.userDefaultsKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: AppLanguage.userDefaultsKey)
+        }
+        super.tearDown()
+    }
     func testPinnedHTTPSURLValidation() {
         XCTAssertTrue(NativeProbeSupport.isPinnedHTTPSURLString("https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist", expectedHost: "daily-cloudcode-pa.googleapis.com"))
         XCTAssertTrue(NativeProbeSupport.isPinnedHTTPSURLString("https://cloudcode-pa.googleapis.com:443/v1internal:retrieveUserQuota", expectedHost: "cloudcode-pa.googleapis.com"))
@@ -683,6 +795,22 @@ final class NativeProbeRuntimeTests: XCTestCase {
 }
 
 final class ProbeRunnerDecodeTests: XCTestCase {
+    private var previousLanguage: String?
+
+    override func setUp() {
+        super.setUp()
+        previousLanguage = UserDefaults.standard.string(forKey: AppLanguage.userDefaultsKey)
+        UserDefaults.standard.set(AppLanguage.zhHans.rawValue, forKey: AppLanguage.userDefaultsKey)
+    }
+
+    override func tearDown() {
+        if let previousLanguage {
+            UserDefaults.standard.set(previousLanguage, forKey: AppLanguage.userDefaultsKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: AppLanguage.userDefaultsKey)
+        }
+        super.tearDown()
+    }
     func testNonZeroExitWithJSONKeepsEnvelope() {
         let runner = ProbeRunner(root: URL(fileURLWithPath: "/tmp"))
         let json = #"{"schema":"usage-lens/probe@1","provider":"codex","error":"日志目录不可读","warnings":["w1"]}"#

@@ -3,6 +3,23 @@ import XCTest
 @testable import UsageLensKit
 
 final class GeminiAccountTests: XCTestCase {
+    private var previousLanguage: String?
+
+    override func setUp() {
+        super.setUp()
+        previousLanguage = UserDefaults.standard.string(forKey: AppLanguage.userDefaultsKey)
+        UserDefaults.standard.set(AppLanguage.zhHans.rawValue, forKey: AppLanguage.userDefaultsKey)
+    }
+
+    override func tearDown() {
+        if let previousLanguage {
+            UserDefaults.standard.set(previousLanguage, forKey: AppLanguage.userDefaultsKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: AppLanguage.userDefaultsKey)
+        }
+        super.tearDown()
+    }
+
     private let fakeEmail = "user@gmail.com"
     private let fakeToken = "ya29.a0AfB_byTestSecretToken1234567890abcdef"
     private let fakeRefresh = "1//0eTestRefreshToken1234567890abcdef"

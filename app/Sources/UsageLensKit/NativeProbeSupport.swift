@@ -156,7 +156,7 @@ private final class StreamingHTTPDelegate: NSObject, URLSessionDataDelegate, @un
 
         guard let http = response as? HTTPURLResponse else {
             completionHandler(.cancel)
-            finish(with: .failure(NativeHTTPError.network("非 HTTP 响应")), cancelSession: true)
+            finish(with: .failure(NativeHTTPError.network(L10n.nonHTTPResponse())), cancelSession: true)
             return
         }
 
@@ -261,7 +261,7 @@ private final class StreamingHTTPDelegate: NSObject, URLSessionDataDelegate, @un
         }
         guard !snapshot.3 else { return }
         guard let http = snapshot.0 else {
-            finish(with: .failure(NativeHTTPError.network("非 HTTP 响应")), cancelSession: true)
+            finish(with: .failure(NativeHTTPError.network(L10n.nonHTTPResponse())), cancelSession: true)
             return
         }
         let response = NativeHTTPResponse(
@@ -540,27 +540,27 @@ public enum NativeProbeSupport {
         return nil
     }
 
-    public static func humanAge(seconds: Double) -> String {
-        guard seconds.isFinite else { return "很久以前" }
+    public static func humanAge(seconds: Double, language: ResolvedLanguage? = nil) -> String {
+        guard seconds.isFinite else { return L10n.longAgo(language) }
         if seconds >= 86_400 {
             if let days = checkedInt(fromTruncating: seconds / 86_400) {
-                return "\(days) 天前"
+                return L10n.daysAgo(days, language)
             }
-            return "很久以前"
+            return L10n.longAgo(language)
         }
         if seconds >= 3_600 {
             if let hours = checkedInt(fromTruncating: seconds / 3_600) {
-                return "\(hours) 小时前"
+                return L10n.hoursAgo(hours, language)
             }
-            return "很久以前"
+            return L10n.longAgo(language)
         }
         if seconds >= 60 {
             if let mins = checkedInt(fromTruncating: seconds / 60) {
-                return "\(mins) 分钟前"
+                return L10n.minutesAgo(mins, language)
             }
-            return "很久以前"
+            return L10n.longAgo(language)
         }
-        return "刚刚"
+        return L10n.justNow(language)
     }
 
     public static func dedupeRedacted(_ items: [String]) -> [String] {

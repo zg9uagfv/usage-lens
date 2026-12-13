@@ -123,6 +123,23 @@ final class InMemoryAgyKeychainStore: AgyKeychainReading, AgyKeychainWriting, @u
 // MARK: - AGY 原生探针与环境边界测试
 
 final class AgyProviderTests: XCTestCase {
+    private var previousLanguage: String?
+
+    override func setUp() {
+        super.setUp()
+        previousLanguage = UserDefaults.standard.string(forKey: AppLanguage.userDefaultsKey)
+        UserDefaults.standard.set(AppLanguage.zhHans.rawValue, forKey: AppLanguage.userDefaultsKey)
+    }
+
+    override func tearDown() {
+        if let previousLanguage {
+            UserDefaults.standard.set(previousLanguage, forKey: AppLanguage.userDefaultsKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: AppLanguage.userDefaultsKey)
+        }
+        super.tearDown()
+    }
+
     private let fakeEmail = "agy.user@example.com"
     private let fakeToken = "ya29.a0AfB_bySyntheticAgyToken1234567890abcdef"
     private let fakeRefresh = "1//0eSyntheticAgyRefreshToken1234567890abcdef"

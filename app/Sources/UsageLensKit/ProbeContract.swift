@@ -342,7 +342,7 @@ public struct ProbeEnvelope: Decodable, Sendable, Equatable {
     /// schema 不符时的说明；nil 表示合规。
     public var schemaMismatch: String? {
         guard schema != probeSchema else { return nil }
-        return schema.isEmpty ? "缺少 schema 字段" : "schema 不符：\(schema)"
+        return schema.isEmpty ? L10n.missingSchemaField() : L10n.schemaMismatch(schema)
     }
 }
 

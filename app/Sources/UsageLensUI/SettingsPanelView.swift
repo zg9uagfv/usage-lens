@@ -8,6 +8,8 @@ public struct SettingsPanelView: View {
     @Environment(\.colorScheme) private var systemColorScheme
     @AppStorage("usageLens.providers") private var storedProviderIDs = ProviderCatalog.defaultActiveIDs.joined(separator: ",")
     @AppStorage("usageLens.theme") private var themeRawValue = UsageLensTheme.system.rawValue
+    @AppStorage(AppLanguage.userDefaultsKey) private var languageRawValue = AppLanguage.system.rawValue
+    @ObservedObject private var languageSignal = LanguageChangeSignal.shared
     @State private var expandedCredentialProviderID: String?
     @State private var apiKeyDraft = ""
     @State private var hasSavedAPIKey: Bool
@@ -56,14 +58,16 @@ public struct SettingsPanelView: View {
     }
 
     public var body: some View {
+        let _ = languageRawValue
+        let _ = languageSignal.revision
         let dotSize = metrics.scaledDimension(13, minimum: 10)
         ScrollView {
           VStack(alignment: .leading, spacing: metrics.scaledSpacing(16)) {
-            Text("配置")
+            Text(L10n.settingsHeading())
                 .font(metrics.font(17, weight: .semibold))
 
             VStack(alignment: .leading, spacing: metrics.scaledSpacing(8)) {
-                Text("外观主题")
+                Text(L10n.themeSectionHeading())
                     .font(metrics.font(13, weight: .semibold))
                 ForEach(UsageLensTheme.allCases) { theme in
                     Button {
@@ -92,14 +96,26 @@ public struct SettingsPanelView: View {
                 }
             }
 
-            Toggle("登录后启动 UsageLens", isOn: Binding(
+            VStack(alignment: .leading, spacing: metrics.scaledSpacing(8)) {
+                Text(L10n.languageSectionTitle())
+                    .font(metrics.font(13, weight: .semibold))
+                Picker(L10n.languageSectionTitle(), selection: $languageRawValue) {
+                    ForEach(AppLanguage.allCases) { option in
+                        Text(L10n.languageOptionTitle(option)).tag(option.rawValue)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
+
+            Toggle(L10n.launchAtLoginToggle(), isOn: Binding(
                 get: { launchAtLogin.isEnabled },
                 set: { launchAtLogin.setEnabled($0) }
             ))
             .font(metrics.font(13))
             .toggleStyle(.switch)
 
-            Text("启用后，登录 macOS 时会自动启动菜单栏看板。")
+            Text(L10n.launchAtLoginCaption())
                 .font(metrics.font(11))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -111,7 +127,7 @@ public struct SettingsPanelView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            Text("模型厂商")
+            Text(L10n.providersSectionHeading())
                 .font(metrics.font(13, weight: .semibold))
 
             VStack(spacing: metrics.scaledSpacing(5)) {
@@ -158,7 +174,7 @@ public struct SettingsPanelView: View {
                                     .foregroundStyle(.secondary)
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel("删除模型厂商 \(provider.displayName)")
+                            .accessibilityLabel(L10n.removeProviderAccessibility(provider.displayName))
                         }
                     }
                     .padding(.vertical, metrics.scaledSpacing(3))
@@ -167,17 +183,17 @@ public struct SettingsPanelView: View {
 
             Menu {
                 ForEach(addableProviders) { provider in
-                    Button("添加 \(provider.displayName)") {
+                    Button(L10n.addProviderMenuItem(provider.displayName)) {
                         setProviderEnabled(provider, enabled: true)
                     }
                 }
             } label: {
-                Label("添加模型厂商", systemImage: "plus.circle")
+                Label(L10n.addProviderLabel(), systemImage: "plus.circle")
                     .font(metrics.font(11, weight: .medium))
             }
             .disabled(addableProviders.isEmpty)
 
-            Text("管理要显示的模型厂商。先在终端登录对应工具，再切回面板选择标签并点击「刷新」。")
+            Text(L10n.providersManagementCaption())
                 .font(metrics.font(10))
                 .foregroundStyle(.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -207,10 +223,10 @@ public struct SettingsPanelView: View {
 
     private func providerAccessibilityLabel(for provider: Provider) -> String {
         if provider.requiresAPIKey {
-            return "配置 \(provider.displayName) API Key"
+            return L10n.configureAPIKeyAccessibility(provider.displayName)
         }
         if provider.requiresAccount {
-            return "配置 \(provider.displayName) 账号"
+            return L10n.configureAccountAccessibility(provider.displayName)
         }
         return provider.displayName
     }
@@ -267,19 +283,20 @@ public struct SettingsPanelView: View {
                     .font(metrics.font(12))
                     .textFieldStyle(.roundedBorder)
                     .disabled(true)
-                    .accessibilityLabel("已保存的 \(provider.displayName) API Key")
+                    .accessibilityLabel(L10n.savedAPIKeyAccessibility(provider.displayName))
 
                 HStack(spacing: metrics.scaledSpacing(8)) {
-                    Button("删除", role: .destructive, action: deleteAPIKey)
+                    Button(L10n.deleteButton(), role: .destructive, action: deleteAPIKey)
                         .font(metrics.font(12))
                     Spacer(minLength: 0)
                 }
-                Text("已保存的密钥以掩码显示，不会读取或显示明文。")
+                Text(L10n.savedKeyMaskedCaption())
                     .font(metrics.font(10))
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             } else {
                 SecureField(
-                    "粘贴 \(provider.displayName) API Key",
+                    L10n.pasteAPIKeyPlaceholder(provider.displayName),
                     text: $apiKeyDraft
                 )
                 .font(metrics.font(12))
@@ -287,54 +304,37 @@ public struct SettingsPanelView: View {
                 .onSubmit(saveAPIKey)
 
                 HStack(spacing: metrics.scaledSpacing(8)) {
-                    Button(isVerifyingAPIKey ? "正在验证…" : "验证并保存", action: saveAPIKey)
+                    Button(isVerifyingAPIKey ? L10n.verifyingButton() : L10n.verifyAndSaveButton(), action: saveAPIKey)
                         .font(metrics.font(12))
                         .disabled(trimmedAPIKey.isEmpty || isVerifyingAPIKey)
                     Spacer(minLength: 0)
                 }
-                Text("密钥输入全程以 ✳ 掩码显示；仅验证成功后才会写入本机钥匙串。")
+                Text(L10n.apiKeyInputCaption())
                     .font(metrics.font(10))
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if let apiKeyStatus {
                 Text(apiKeyStatus)
                     .font(metrics.font(10))
-                    .foregroundStyle(apiKeyStatus.contains("失败") ? .orange : .green)
+                    .foregroundStyle(L10n.statusIsFailure(apiKeyStatus) ? .orange : .green)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 
-    internal static let usageGuideHeadline = "使用说明：先在终端登录对应工具 → 选择对应标签 → 点击「刷新」"
-    internal static let usageGuideItems: [(title: String, detail: String)] = [
-        (
-            "AGY（Antigravity）",
-            "终端运行 agy acp --login（或 agy）完成浏览器 Google 登录，自动复用本机登录态，无需手动复制 OAuth token，也无需填写 Gemini 凭据。旧版升级后若缺少 AGY 标签，点击上方「添加模型厂商 → 添加 AGY」并切回面板选择 AGY 即可。"
-        ),
-        (
-            "Gemini（Gemini CLI / Code Assist）",
-            "终端运行 gemini 并选择浏览器 Google 登录，自动复用 ~/.gemini/oauth_creds.json，通常无需手动 token；点击上方 Gemini 行可展开可选高级手动覆盖（勿填 API Key）。"
-        ),
-        (
-            "Codex",
-            "先在终端运行 codex 登录并使用，以生成实时配额会话或本地记录。"
-        ),
-        (
-            "OpenCode",
-            "当前为预留标签，原生用量探针尚未接入（无需在 UsageLens 填写 token）；如暂不需要，可点击上方 OpenCode 右侧「-」按钮移除。"
-        ),
-        (
-            "DeepSeek",
-            "查询官方余额需点击上方 DeepSeek 行验证并保存 API Key；本地花费为估算值，缺少记录时不保证有数值。"
-        ),
-    ]
+    internal static var usageGuideHeadline: String { L10n.usageGuideHeadline() }
+    internal static var usageGuideItems: [(title: String, detail: String)] { L10n.usageGuideItems() }
 
-    internal static let geminiLocalAutoReuseSummary =
-        "推荐：在终端运行 gemini 并选择浏览器 Google 登录，UsageLens 将自动只读复用 ~/.gemini/oauth_creds.json，通常无需手动寻找 OAuth token。"
-    internal static let geminiManualOverrideHeading =
-        "可选高级手动覆盖（优先级高于本机 CLI，勿填入 API Key）"
-    internal static let geminiManualOverrideCaption =
-        "仅在需要覆盖本机 Gemini CLI 账号时填写邮箱、OAuth Access Token 及可选 Google Cloud Project ID；不要填入 Gemini API Key。令牌全程以掩码输入，仅验证成功后写入本机钥匙串。"
+    internal static var geminiLocalAutoReuseSummary: String {
+        L10n.geminiLocalAutoReuseSummary()
+    }
+    internal static var geminiManualOverrideHeading: String {
+        L10n.geminiManualOverrideHeading()
+    }
+    internal static var geminiManualOverrideCaption: String {
+        L10n.geminiManualOverrideCaption()
+    }
 
     @ViewBuilder
     private var usageGuidanceSection: some View {
@@ -381,14 +381,14 @@ public struct SettingsPanelView: View {
             .fixedSize(horizontal: false, vertical: true)
 
         TextField(
-            "Gemini 账号邮箱（例如 user@gmail.com）",
+            L10n.geminiEmailPlaceholder(),
             text: $geminiEmailDraft
         )
         .font(metrics.font(12))
         .textFieldStyle(.roundedBorder)
 
         SecureField(
-            "粘贴 Gemini OAuth Token（勿填 API Key）",
+            L10n.geminiTokenPlaceholder(),
             text: $geminiTokenDraft
         )
         .font(metrics.font(12))
@@ -396,14 +396,14 @@ public struct SettingsPanelView: View {
         .onSubmit(saveGeminiAccount)
 
         TextField(
-            "Google Cloud 项目 ID（可选，留空自动发现）",
+            L10n.geminiProjectIDPlaceholder(),
             text: $geminiProjectIDDraft
         )
         .font(metrics.font(12))
         .textFieldStyle(.roundedBorder)
 
         HStack(spacing: metrics.scaledSpacing(8)) {
-            Button(isVerifyingGeminiAccount ? "正在验证…" : "验证并保存", action: saveGeminiAccount)
+            Button(isVerifyingGeminiAccount ? L10n.verifyingButton() : L10n.verifyAndSaveButton(), action: saveGeminiAccount)
                 .font(metrics.font(12))
                 .disabled(trimmedGeminiEmail.isEmpty || trimmedGeminiToken.isEmpty || isVerifyingGeminiAccount)
             Spacer(minLength: 0)
@@ -417,13 +417,13 @@ public struct SettingsPanelView: View {
     @ViewBuilder
     private func geminiAccountSettings(for provider: Provider) -> some View {
         VStack(alignment: .leading, spacing: metrics.scaledSpacing(8)) {
-            Text("\(provider.displayName) 账号（Gemini CLI / Code Assist）")
+            Text(L10n.geminiAccountSectionTitle(provider.displayName))
                 .font(metrics.font(13, weight: .semibold))
                 .fixedSize(horizontal: false, vertical: true)
 
             switch geminiCredentialSource {
             case .manualKeychain(let email):
-                Label("已启用手动高级覆盖（优先于本机 CLI）", systemImage: "checkmark.circle.fill")
+                Label(L10n.geminiManualOverrideActive(), systemImage: "checkmark.circle.fill")
                     .font(metrics.font(10, weight: .medium))
                     .foregroundStyle(.green)
                     .fixedSize(horizontal: false, vertical: true)
@@ -432,26 +432,26 @@ public struct SettingsPanelView: View {
                     .font(metrics.font(12))
                     .textFieldStyle(.roundedBorder)
                     .disabled(true)
-                    .accessibilityLabel("已保存的 \(provider.displayName) 账号")
+                    .accessibilityLabel(L10n.savedAccountAccessibility(provider.displayName))
 
                 TextField("", text: .constant("****************"))
                     .font(metrics.font(12))
                     .textFieldStyle(.roundedBorder)
                     .disabled(true)
-                    .accessibilityLabel("已保存的 \(provider.displayName) 访问令牌")
+                    .accessibilityLabel(L10n.savedAccessTokenAccessibility(provider.displayName))
 
                 HStack(spacing: metrics.scaledSpacing(8)) {
-                    Button("删除", role: .destructive, action: deleteGeminiAccount)
+                    Button(L10n.deleteButton(), role: .destructive, action: deleteGeminiAccount)
                         .font(metrics.font(12))
                     Spacer(minLength: 0)
                 }
-                Text("已保存的账号与访问令牌均以掩码显示，不会读取或显示明文；删除后将恢复自动复用本机 ~/.gemini/oauth_creds.json。")
+                Text(L10n.geminiManualDeleteCaption())
                     .font(metrics.font(10))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
 
             case .localCLI(let email):
-                Label("已自动复用本机 Gemini CLI 登录态", systemImage: "checkmark.circle.fill")
+                Label(L10n.geminiLocalCLIActive(), systemImage: "checkmark.circle.fill")
                     .font(metrics.font(10, weight: .medium))
                     .foregroundStyle(.green)
                     .fixedSize(horizontal: false, vertical: true)
@@ -461,10 +461,10 @@ public struct SettingsPanelView: View {
                         .font(metrics.font(12))
                         .textFieldStyle(.roundedBorder)
                         .disabled(true)
-                        .accessibilityLabel("本机复用的 \(provider.displayName) 账号")
+                        .accessibilityLabel(L10n.localReusedAccountAccessibility(provider.displayName))
                 }
 
-                Text("正在只读复用本机 ~/.gemini/oauth_creds.json，通常无需手动填写 token；如需覆盖，可使用下方可选高级配置。")
+                Text(L10n.geminiLocalCLICaption())
                     .font(metrics.font(10))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -487,7 +487,7 @@ public struct SettingsPanelView: View {
             if let geminiAccountStatus {
                 Text(geminiAccountStatus)
                     .font(metrics.font(10))
-                    .foregroundStyle(geminiAccountStatus.contains("失败") ? .orange : .green)
+                    .foregroundStyle(L10n.statusIsFailure(geminiAccountStatus) ? .orange : .green)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -501,7 +501,7 @@ public struct SettingsPanelView: View {
         Task { @MainActor in
             if let message = await DeepSeekAPIKeyStore.validationMessage(for: candidate) {
                 isVerifyingAPIKey = false
-                apiKeyStatus = "验证失败：\(message)"
+                apiKeyStatus = L10n.verificationFailed(message)
                 return
             }
             do {
@@ -512,7 +512,7 @@ public struct SettingsPanelView: View {
                 apiKeyStatus = nil
                 notifyCredentialChange(for: ProviderCatalog.deepseek)
             } catch {
-                apiKeyStatus = "保存失败：\(error.localizedDescription)"
+                apiKeyStatus = L10n.saveFailed(error.localizedDescription)
             }
             isVerifyingAPIKey = false
         }
@@ -524,10 +524,10 @@ public struct SettingsPanelView: View {
             hasSavedAPIKey = false
             apiKeyDraft = ""
             expandedCredentialProviderID = ProviderCatalog.deepseek.id
-            apiKeyStatus = "已从钥匙串删除。"
+            apiKeyStatus = L10n.deletedFromKeychain()
             notifyCredentialChange(for: ProviderCatalog.deepseek)
         } catch {
-            apiKeyStatus = "删除失败：\(error.localizedDescription)"
+            apiKeyStatus = L10n.deleteFailed(error.localizedDescription)
         }
     }
 
@@ -545,7 +545,7 @@ public struct SettingsPanelView: View {
                 projectID: projectID
             ) {
                 isVerifyingGeminiAccount = false
-                geminiAccountStatus = "验证失败：\(message)"
+                geminiAccountStatus = L10n.verificationFailed(message)
                 return
             }
             do {
@@ -554,10 +554,10 @@ public struct SettingsPanelView: View {
                 geminiEmailDraft = ""
                 geminiTokenDraft = ""
                 geminiProjectIDDraft = ""
-                geminiAccountStatus = "已验证并保存到钥匙串。"
+                geminiAccountStatus = L10n.verifiedAndSavedToKeychain()
                 notifyCredentialChange(for: ProviderCatalog.gemini)
             } catch {
-                geminiAccountStatus = "保存失败：\(error.localizedDescription)"
+                geminiAccountStatus = L10n.saveFailed(error.localizedDescription)
             }
             isVerifyingGeminiAccount = false
         }
@@ -571,10 +571,10 @@ public struct SettingsPanelView: View {
             geminiTokenDraft = ""
             geminiProjectIDDraft = ""
             expandedCredentialProviderID = ProviderCatalog.gemini.id
-            geminiAccountStatus = "已从钥匙串删除。"
+            geminiAccountStatus = L10n.deletedFromKeychain()
             notifyCredentialChange(for: ProviderCatalog.gemini)
         } catch {
-            geminiAccountStatus = "删除失败：\(error.localizedDescription)"
+            geminiAccountStatus = L10n.deleteFailed(error.localizedDescription)
         }
     }
 

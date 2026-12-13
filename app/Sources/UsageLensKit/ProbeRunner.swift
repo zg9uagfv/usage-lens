@@ -223,7 +223,7 @@ public struct ProbeRunner: ProbeProviding {
         default:
             return ProbeReport(
                 provider: provider,
-                failure: "未安装原生探针 \(provider.id)",
+                failure: L10n.missingNativeProbe(provider.id),
                 finishedAt: Date(),
                 isMissingProbe: true
             )
@@ -244,7 +244,7 @@ public struct ProbeRunner: ProbeProviding {
         if Task.isCancelled {
             return ProbeReport(
                 provider: provider,
-                failure: "探针已取消",
+                failure: L10n.probeCancelled(),
                 finishedAt: Date(),
                 duration: Date().timeIntervalSince(started)
             )
@@ -258,7 +258,7 @@ public struct ProbeRunner: ProbeProviding {
                     once.finish(
                         with: ProbeReport(
                             provider: provider,
-                            failure: "探针已取消",
+                            failure: L10n.probeCancelled(),
                             finishedAt: Date(),
                             duration: Date().timeIntervalSince(started)
                         ),
@@ -276,7 +276,7 @@ public struct ProbeRunner: ProbeProviding {
                     once.finish(
                         with: ProbeReport(
                             provider: provider,
-                            failure: "探针超时（>\(Self.formattedTimeoutSeconds(finiteSeconds))s）",
+                            failure: L10n.probeTimedOut(Self.formattedTimeoutSeconds(finiteSeconds)),
                             finishedAt: Date(),
                             duration: Date().timeIntervalSince(started)
                         ),
@@ -397,14 +397,14 @@ public struct ProbeRunner: ProbeProviding {
         guard let envelope = ProbeJSON.decode(stdout) else {
             let trimmed = stdout.trimmingCharacters(in: .whitespacesAndNewlines)
             let detail = trimmed.isEmpty
-                ? "探针没有输出内容"
-                : "探针输出无法解析为 JSON"
+                ? L10n.probeNoOutput()
+                : L10n.probeInvalidJSON()
             let stderrLine = ProbeJSON.firstMeaningfulLine(stderr)
             let failure: String
             if let stderrLine {
                 failure = "\(detail)（\(stderrLine)）"
             } else if status != 0 {
-                failure = "\(detail)（退出码 \(status)）"
+                failure = L10n.current().pick("\(detail)（退出码 \(status)）", "\(detail) (exit code \(status))")
             } else {
                 failure = detail
             }
@@ -414,7 +414,7 @@ public struct ProbeRunner: ProbeProviding {
         if let mismatch = envelope.schemaMismatch {
             return ProbeReport(
                 provider: provider,
-                failure: "探针输出格式不兼容（\(mismatch)）",
+                failure: L10n.incompatibleProbeOutputWithDetail(mismatch),
                 finishedAt: finishedAt,
                 duration: duration,
                 isIncompatibleSchema: true
@@ -534,7 +534,7 @@ internal final class LockedProbeRunBox: @unchecked Sendable {
         target?.finish(
             with: ProbeReport(
                 provider: provider,
-                failure: "探针已取消",
+                failure: L10n.probeCancelled(),
                 finishedAt: Date(),
                 duration: Date().timeIntervalSince(started)
             ),

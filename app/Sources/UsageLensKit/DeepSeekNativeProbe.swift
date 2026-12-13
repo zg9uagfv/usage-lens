@@ -108,7 +108,7 @@ public struct DeepSeekNativeProbe: Sendable {
         if Task.isCancelled {
             return ProbeReport(
                 provider: ProviderCatalog.deepseek,
-                failure: "探针已取消",
+                failure: L10n.probeCancelled(),
                 finishedAt: Date(),
                 duration: Date().timeIntervalSince(started)
             )
@@ -152,7 +152,7 @@ public struct DeepSeekNativeProbe: Sendable {
 
     private func fetchBalance(apiKey: String?) async -> (ProbeBalance?, [String]) {
         guard let apiKey else {
-            return (nil, ["余额需要 API key"])
+            return (nil, [L10n.current().pick("余额需要 API key", "API key required for balance")])
         }
         let req = NativeHTTPRequest(
             url: Self.balanceURL,
@@ -172,40 +172,40 @@ public struct DeepSeekNativeProbe: Sendable {
         } catch let error as NativeHTTPError {
             switch error {
             case .nonOfficialURL:
-                return (nil, ["查询 DeepSeek 余额失败：响应最终地址不是官方域名，已拒绝使用"])
+                return (nil, [L10n.current().pick("查询 DeepSeek 余额失败：响应最终地址不是官方域名，已拒绝使用", "DeepSeek balance query failed: non-official domain rejected")])
             case .redirected(let code):
-                return (nil, ["查询 DeepSeek 余额失败：接口返回重定向（HTTP \(code)），已按安全策略拒绝跟随"])
+                return (nil, [L10n.current().pick("查询 DeepSeek 余额失败：接口返回重定向（HTTP \(code)），已按安全策略拒绝跟随", "DeepSeek balance query failed: redirect (HTTP \(code)) blocked")])
             case .responseTooLarge(let declared):
                 if let declared {
-                    return (nil, ["查询 DeepSeek 余额失败：响应体过大（\(declared) 字节），已拒绝读取"])
+                    return (nil, [L10n.current().pick("查询 DeepSeek 余额失败：响应体过大（\(declared) 字节），已拒绝读取", "DeepSeek balance query failed: response too large (\(declared) bytes)")])
                 }
-                return (nil, ["查询 DeepSeek 余额失败：响应体超过 1MB 上限，已拒绝读取"])
+                return (nil, [L10n.current().pick("查询 DeepSeek 余额失败：响应体超过 1MB 上限，已拒绝读取", "DeepSeek balance query failed: response exceeded 1MB limit")])
             case .timedOut:
-                return (nil, ["查询 DeepSeek 余额失败：请求超时或中断"])
+                return (nil, [L10n.current().pick("查询 DeepSeek 余额失败：请求超时或中断", "DeepSeek balance query failed: request timed out or interrupted")])
             case .network(let reason):
-                return (nil, [SecretRedactor.redact("查询 DeepSeek 余额失败：网络不可用（\(reason)）")])
+                return (nil, [SecretRedactor.redact(L10n.current().pick("查询 DeepSeek 余额失败：网络不可用（\(reason)）", "DeepSeek balance query failed: network unavailable (\(reason))"))])
             }
         } catch {
-            return (nil, [SecretRedactor.redact("查询 DeepSeek 余额失败：\(error.localizedDescription)")])
+            return (nil, [SecretRedactor.redact(L10n.current().pick("查询 DeepSeek 余额失败：\(error.localizedDescription)", "DeepSeek balance query failed: \(error.localizedDescription)"))])
         }
 
         if let finalURL = response.finalURL,
            !NativeProbeSupport.isPinnedHTTPSURL(finalURL, expectedHost: Self.officialHost) {
-            return (nil, ["查询 DeepSeek 余额失败：响应最终地址不是官方域名，已拒绝使用"])
+            return (nil, [L10n.current().pick("查询 DeepSeek 余额失败：响应最终地址不是官方域名，已拒绝使用", "DeepSeek balance query failed: non-official domain rejected")])
         }
         if response.statusCode != 200 {
             let code = response.statusCode
             if [301, 302, 303, 307, 308].contains(code) {
-                return (nil, ["查询 DeepSeek 余额失败：接口返回重定向（HTTP \(code)），已按安全策略拒绝跟随"])
+                return (nil, [L10n.current().pick("查询 DeepSeek 余额失败：接口返回重定向（HTTP \(code)），已按安全策略拒绝跟随", "DeepSeek balance query failed: redirect (HTTP \(code)) blocked")])
             }
-            if code == 401 { return (nil, ["查询 DeepSeek 余额失败：API key 无效或已过期（HTTP 401）"]) }
-            if code == 403 { return (nil, ["查询 DeepSeek 余额失败：没有权限（HTTP 403）"]) }
-            if code == 429 { return (nil, ["查询 DeepSeek 余额失败：请求被限流（HTTP 429），请稍后重试"]) }
-            if (500..<600).contains(code) { return (nil, ["查询 DeepSeek 余额失败：服务暂时不可用（HTTP \(code)），请稍后重试"]) }
-            return (nil, ["查询 DeepSeek 余额失败：HTTP \(code)"])
+            if code == 401 { return (nil, [L10n.current().pick("查询 DeepSeek 余额失败：API key 无效或已过期（HTTP 401）", "DeepSeek balance query failed: API key invalid or expired (HTTP 401)")]) }
+            if code == 403 { return (nil, [L10n.current().pick("查询 DeepSeek 余额失败：没有权限（HTTP 403）", "DeepSeek balance query failed: permission denied (HTTP 403)")]) }
+            if code == 429 { return (nil, [L10n.current().pick("查询 DeepSeek 余额失败：请求被限流（HTTP 429），请稍后重试", "DeepSeek balance query failed: rate limited (HTTP 429), retry later")]) }
+            if (500..<600).contains(code) { return (nil, [L10n.current().pick("查询 DeepSeek 余额失败：服务暂时不可用（HTTP \(code)），请稍后重试", "DeepSeek balance query failed: service unavailable (HTTP \(code)), retry later")]) }
+            return (nil, [L10n.current().pick("查询 DeepSeek 余额失败：HTTP \(code)", "DeepSeek balance query failed: HTTP \(code)")])
         }
         if response.body.count > NativeProbeSupport.httpMaxBytes {
-            return (nil, ["查询 DeepSeek 余额失败：响应体超过 1MB 上限，已拒绝读取"])
+            return (nil, [L10n.current().pick("查询 DeepSeek 余额失败：响应体超过 1MB 上限，已拒绝读取", "DeepSeek balance query failed: response exceeded 1MB limit")])
         }
         return parseBalanceBody(response.body)
     }
@@ -213,10 +213,10 @@ public struct DeepSeekNativeProbe: Sendable {
     private func parseBalanceBody(_ body: Data) -> (ProbeBalance?, [String]) {
         guard let obj = try? JSONSerialization.jsonObject(with: body),
               let data = obj as? [String: Any] else {
-            return (nil, ["查询 DeepSeek 余额失败：返回不是合法 JSON"])
+            return (nil, [L10n.current().pick("查询 DeepSeek 余额失败：返回不是合法 JSON", "DeepSeek balance query failed: invalid JSON response")])
         }
         guard let infos = data["balance_infos"] as? [[String: Any]], !infos.isEmpty else {
-            return (nil, ["DeepSeek 余额接口没有返回余额明细"])
+            return (nil, [L10n.current().pick("DeepSeek 余额接口没有返回余额明细", "DeepSeek balance API returned no balance details")])
         }
         var warnings: [String] = []
         let chosen: [String: Any]
@@ -225,16 +225,16 @@ public struct DeepSeekNativeProbe: Sendable {
         } else {
             chosen = infos[0]
             if infos.count > 1 {
-                let curr = NativeProbeSupport.nonEmptyTrimmed(chosen["currency"]) ?? "未知币种"
-                warnings.append("余额有多种币种，已展示 \(curr)")
+                let curr = NativeProbeSupport.nonEmptyTrimmed(chosen["currency"]) ?? L10n.current().pick("未知币种", "Unknown currency")
+                warnings.append(L10n.current().pick("余额有多种币种，已展示 \(curr)", "Multiple currencies found; showing \(curr)"))
             }
         }
         guard let amount = NativeProbeSupport.finiteDouble(chosen["total_balance"]) else {
-            return (nil, ["DeepSeek 余额接口没有可读的余额数字"])
+            return (nil, [L10n.current().pick("DeepSeek 余额接口没有可读的余额数字", "DeepSeek balance API returned no readable amount")])
         }
         let scaled = amount * 100.0
         guard scaled.isFinite else {
-            return (nil, ["DeepSeek 余额接口返回异常数值"])
+            return (nil, [L10n.current().pick("DeepSeek 余额接口返回异常数值", "DeepSeek balance API returned invalid numeric value")])
         }
         let currency = NativeProbeSupport.nonEmptyTrimmed(chosen["currency"]) ?? Self.defaultCurrency
         let rounded = scaled.rounded() / 100.0
@@ -263,7 +263,7 @@ public struct DeepSeekNativeProbe: Sendable {
             for (day, buckets) in projSessions {
                 _ = daily[day, default: TokenBuckets()].add(buckets)
             }
-            note = "按会话聚合，日期为会话创建日期（本地时区），非官方账单"
+            note = L10n.current().pick("按会话聚合，日期为会话创建日期（本地时区），非官方账单", "Aggregated by session creation date (local timezone); not an official bill")
         } else {
             let eventDaily = await collectEvents(
                 in: sessionsDir,
@@ -274,9 +274,9 @@ public struct DeepSeekNativeProbe: Sendable {
             if !eventDaily.isEmpty {
                 daily = eventDaily
                 source = "events"
-                note = "按事件时间逐日聚合（本地时区），本地日志覆盖，非官方账单"
+                note = L10n.current().pick("按事件时间逐日聚合（本地时区），本地日志覆盖，非官方账单", "Aggregated daily by event time (local timezone) from local logs; not an official bill")
             } else {
-                warnings.append("本地没有可识别的 DeepSeek token 用量记录，无法估算花费")
+                warnings.append(L10n.current().pick("本地没有可识别的 DeepSeek token 用量记录，无法估算花费", "No recognizable local DeepSeek token usage logs; cannot estimate spend"))
                 return (nil, nil, warnings)
             }
         }
@@ -297,7 +297,7 @@ public struct DeepSeekNativeProbe: Sendable {
         let todayRounded = (todayCost * 10_000.0).isFinite ? (todayCost * 10_000.0).rounded() / 10_000.0 : nil
         let windowRounded = (windowCost * 10_000.0).isFinite ? (windowCost * 10_000.0).rounded() / 10_000.0 : nil
 
-        warnings.append("花费按 token 与公开牌价估算（\(source)），非官方账单")
+        warnings.append(L10n.current().pick("花费按 token 与公开牌价估算（\(source)），非官方账单", "Spend estimated from tokens and public pricing (\(source)); not an official bill"))
         let spend = ProbeSpend(
             today: todayRounded,
             window: windowRounded,
@@ -307,7 +307,7 @@ public struct DeepSeekNativeProbe: Sendable {
         let coverage = ProbeCoverage(
             from: sortedDays.first,
             to: sortedDays.last,
-            note: "\(note)；window=近 \(Self.spendWindowDays) 天，total=全部可读记录"
+            note: L10n.current().pick("\(note)；window=近 \(Self.spendWindowDays) 天，total=全部可读记录", "\(note); window=last \(Self.spendWindowDays)d, total=all readable logs")
         )
         return (spend, coverage, warnings)
     }
@@ -337,7 +337,7 @@ public struct DeepSeekNativeProbe: Sendable {
         for url in files {
             if Task.isCancelled { break }
             if Date() >= scanDeadline {
-                warnings.append("会话日志较多，花费估算只覆盖最近一部分")
+                warnings.append(L10n.current().pick("会话日志较多，花费估算只覆盖最近一部分", "Many session logs; spend estimate covers recent logs only"))
                 break
             }
             guard let data = try? Data(contentsOf: url),
@@ -379,8 +379,8 @@ public struct DeepSeekNativeProbe: Sendable {
             sessions.append((NativeProbeSupport.localDayString(from: date, calendar: calendar), buckets))
         }
 
-        if unreadable > 0 { warnings.append("跳过 \(unreadable) 个无法解析的 projcache 文件") }
-        if zeroCount > 0 && sessions.isEmpty { warnings.append("projcache 里的 token 用量为 0") }
+        if unreadable > 0 { warnings.append(L10n.current().pick("跳过 \(unreadable) 个无法解析的 projcache 文件", "Skipped \(unreadable) unparseable projcache file(s)")) }
+        if zeroCount > 0 && sessions.isEmpty { warnings.append(L10n.current().pick("projcache 里的 token 用量为 0", "Token usage in projcache is 0")) }
         return sessions
     }
 
@@ -394,23 +394,23 @@ public struct DeepSeekNativeProbe: Sendable {
         let fm = FileManager.default
         var isDir: ObjCBool = false
         guard fm.fileExists(atPath: sessionsDir.path, isDirectory: &isDir), isDir.boolValue else {
-            warnings.append("未找到 ~/.dsh/sessions 目录，跳过会话事件来源")
+            warnings.append(L10n.current().pick("未找到 ~/.dsh/sessions 目录，跳过会话事件来源", "~/.dsh/sessions not found; skipped session events"))
             return [:]
         }
         let enumerated = Self.enumerateEventSessionFiles(in: sessionsDir)
         if Task.isCancelled { return [:] }
         var files = enumerated
         guard !files.isEmpty else {
-            warnings.append("~/.dsh/sessions 下没有可用的会话日志")
+            warnings.append(L10n.current().pick("~/.dsh/sessions 下没有可用的会话日志", "No usable session logs in ~/.dsh/sessions"))
             return [:]
         }
         guard let zstdBin = resolveZstdBinary() else {
-            warnings.append("未找到 zstd，无法解压会话日志，跳过花费估算")
+            warnings.append(L10n.current().pick("未找到 zstd，无法解压会话日志，跳过花费估算", "zstd not found; cannot decompress session logs for spend estimate"))
             return [:]
         }
         files.sort { $0.mtime > $1.mtime }
         if files.count > Self.spendMaxFiles {
-            warnings.append("会话日志较多，花费估算只覆盖最近 \(Self.spendMaxFiles) 个")
+            warnings.append(L10n.current().pick("会话日志较多，花费估算只覆盖最近 \(Self.spendMaxFiles) 个", "Many session logs; spend estimate covers latest \(Self.spendMaxFiles) files"))
             files = Array(files.prefix(Self.spendMaxFiles))
         }
 
@@ -424,7 +424,7 @@ public struct DeepSeekNativeProbe: Sendable {
             if Task.isCancelled { break }
             let remainingBudget = scanDeadline.timeIntervalSinceNow
             if remainingBudget <= 0 {
-                warnings.append("会话日志较多，花费估算只覆盖最近一部分")
+                warnings.append(L10n.current().pick("会话日志较多，花费估算只覆盖最近一部分", "Many session logs; spend estimate covers recent logs only"))
                 break
             }
             let perFileTimeout = min(zstdTimeoutSeconds, remainingBudget)
@@ -440,7 +440,7 @@ public struct DeepSeekNativeProbe: Sendable {
             guard let text = outcome.text else {
                 skipped += 1
                 if outcome.timedOut && scanDeadline.timeIntervalSinceNow <= 0 {
-                    warnings.append("会话日志较多，花费估算只覆盖最近一部分")
+                    warnings.append(L10n.current().pick("会话日志较多，花费估算只覆盖最近一部分", "Many session logs; spend estimate covers recent logs only"))
                     break
                 }
                 continue
@@ -484,9 +484,9 @@ public struct DeepSeekNativeProbe: Sendable {
             }
         }
 
-        if skipped > 0 { warnings.append("跳过 \(skipped) 个无法解压的会话日志") }
-        if sawUnrecognized { warnings.append("会话日志有 usage 事件，但字段未识别（既不是 inputTokens 也不是 uncachedInputTokens 口径）") }
-        if approxDay { warnings.append("部分 usage 事件没有时间戳，已按文件修改时间归日（近似）") }
+        if skipped > 0 { warnings.append(L10n.current().pick("跳过 \(skipped) 个无法解压的会话日志", "Skipped \(skipped) session log(s) that failed to decompress")) }
+        if sawUnrecognized { warnings.append(L10n.current().pick("会话日志有 usage 事件，但字段未识别（既不是 inputTokens 也不是 uncachedInputTokens 口径）", "Session logs contain usage events with unrecognized token fields")) }
+        if approxDay { warnings.append(L10n.current().pick("部分 usage 事件没有时间戳，已按文件修改时间归日（近似）", "Some usage events lack timestamps; grouped by file mtime (approx.)")) }
         return daily
     }
 

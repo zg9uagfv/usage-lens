@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private let popover = NSPopover()
     private var stateSubscription: AnyCancellable?
+    private var languageSubscription: AnyCancellable?
     private var blinkTimer: Timer?
     private var openEyesTimer: Timer?
     private var isCriticalUsage = false
@@ -81,9 +82,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
+        LanguageHostRegistrar.register()
         stateSubscription = store.objectWillChange.sink { [weak self] _ in
             // objectWillChange 在属性更新前发出，下一轮主队列再读取才能得到新标签。
             DispatchQueue.main.async { self?.updateStatusLabel() }
+        }
+        languageSubscription = LanguageChangeSignal.shared.objectWillChange.sink { [weak self] _ in
+            DispatchQueue.main.async { self?.handleLanguageDidChange() }
         }
         updateStatusLabel()
 
@@ -158,7 +163,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             updateIcon()
             updateCriticalPulse()
         }
-        button.toolTip = shouldAlert ? "usage-lens：用量已达 90%" : "usage-lens"
+        button.toolTip = shouldAlert ? L10n.criticalUsageTooltip() : "usage-lens"
+    }
+
+    private func handleLanguageDidChange() {
+        updateStatusLabel()
+        aboutPanel?.title = L10n.aboutWindowTitle()
+        settingsPanel?.title = L10n.settingsWindowTitle()
+        if popover.isShown,
+           let host = popover.contentViewController as? NSHostingController<AnyView> {
+            host.rootView = AnyView(scaledPopoverView)
+        }
     }
 
     private func updateIcon(blinking: Bool = false) {
@@ -238,7 +253,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             backing: .buffered,
             defer: false
         )
-        panel.title = "关于 usage-lens"
+        panel.title = L10n.aboutWindowTitle()
         panel.isReleasedWhenClosed = false
         panel.level = .normal
         panel.appearance = UsageLensTheme.appkitAppearance
@@ -274,7 +289,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             backing: .buffered,
             defer: false
         )
-        panel.title = "UsageLens 配置"
+        panel.title = L10n.settingsWindowTitle()
         panel.isReleasedWhenClosed = false
         panel.level = .normal
         panel.appearance = UsageLensTheme.appkitAppearance

@@ -113,7 +113,7 @@ public enum AgyAccountStoreError: LocalizedError, Equatable {
     public var errorDescription: String? {
         switch self {
         case .keychain(let status):
-            "无法访问 macOS 钥匙串（错误码 \(status)）"
+            L10n.keychainAccessError(status)
         }
     }
 }
