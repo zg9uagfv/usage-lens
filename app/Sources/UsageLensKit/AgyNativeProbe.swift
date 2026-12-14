@@ -47,14 +47,181 @@ public protocol AgyKeychainWriting: Sendable {
 
 /// 生产环境：通过 macOS 原生 Security.SecItemCopyMatching / SecItemUpdate 读写精确白名单元组
 /// `(service: "gemini", account: "antigravity")`。
-/// - 禁止枚举钥匙串、禁止扩大 ACL、禁止删除或新建条目（仅允许对已存在精确条目执行原位原子 `SecItemUpdate`）；
+/// - 禁止枚举钥匙串、禁止放宽 ACL 到所有应用、禁止删除或新建条目（仅允许对已存在精确条目执行原位原子 `SecItemUpdate`）；
 /// - 默认启用 `SecKeychainSetUserInteractionAllowed(false)` 与 `LAContext(interactionNotAllowed: true)`，
-///   仅在用户显式触发交互授权读取时临时开启交互并由外层有界超时与单飞门控兜底。
+///   仅在用户显式触发交互授权读取时临时开启交互（并按需将本 App 的精确签名分区 `teamid:`/`cdhash:` 追加进 `ACLAuthorizationPartitionID` 以便后续静默接力），由外层有界超时与单飞门控兜底。
 public struct SystemAgyKeychainReader: AgyKeychainReading, AgyKeychainWriting {
     public init() {}
 
     public static func isAllowedTuple(service: String, account: String) -> Bool {
         service == AgyNativeProbe.keychainService && account == AgyNativeProbe.keychainAccount
+    }
+
+    internal static func resolvePartitionID(teamIdentifier: String?, cdHash: Data?) -> String? {
+        if let team = teamIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !team.isEmpty,
+           team.lowercased() != "not set" {
+            return "teamid:\(team)"
+        }
+        if let cdHash, !cdHash.isEmpty {
+            return "cdhash:\(encodeHex(cdHash))"
+        }
+        return nil
+    }
+
+    internal static func currentProcessPartitionID() -> String? {
+        var code: SecCode?
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let selfCode = code else {
+            return nil
+        }
+        var staticCode: SecStaticCode?
+        guard SecCodeCopyStaticCode(selfCode, [], &staticCode) == errSecSuccess, let sCode = staticCode else {
+            return nil
+        }
+        var infoCF: CFDictionary?
+        guard SecCodeCopySigningInformation(sCode, SecCSFlags(rawValue: kSecCSSigningInformation), &infoCF) == errSecSuccess,
+              let info = infoCF as? [String: Any] else {
+            return nil
+        }
+        let teamID = info[kSecCodeInfoTeamIdentifier as String] as? String
+        let cdHash = info[kSecCodeInfoUnique as String] as? Data
+        return resolvePartitionID(teamIdentifier: teamID, cdHash: cdHash)
+    }
+
+    internal static func decodeHex(_ hex: String) -> Data? {
+        let trimmed = hex.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bytes = Array(trimmed.utf8)
+        guard !bytes.isEmpty, bytes.count % 2 == 0 else { return nil }
+        var data = Data(capacity: bytes.count / 2)
+        var i = 0
+        while i < bytes.count {
+            guard let hi = hexNibble(bytes[i]), let lo = hexNibble(bytes[i + 1]) else {
+                return nil
+            }
+            data.append((hi << 4) | lo)
+            i += 2
+        }
+        return data
+    }
+
+    internal static func encodeHex(_ data: Data) -> String {
+        data.map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func hexNibble(_ byte: UInt8) -> UInt8? {
+        switch byte {
+        case 48...57: return byte - 48
+        case 65...70: return byte - 65 + 10
+        case 97...102: return byte - 97 + 10
+        default: return nil
+        }
+    }
+
+    /// 合并 macOS 钥匙串 `kSecACLAuthorizationPartitionID` 的 hex-encoded XML plist：
+    /// - 保留已有分区（如 `apple-tool:`）顺序不变；
+    /// - 若目标分区已存在，返回 `nil`（调用方无需修改 ACL，避免多余授权弹窗）；
+    /// - 否则追加目标分区并返回新的 lowercase hex XML plist。
+    internal static func mergePartitionListHex(existingHex: String, adding partition: String) -> String? {
+        let trimmedPartition = partition.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedPartition.isEmpty,
+              let plistData = decodeHex(existingHex),
+              let raw = try? PropertyListSerialization.propertyList(from: plistData, format: nil),
+              var dict = raw as? [String: Any],
+              var partitions = dict["Partitions"] as? [String] else {
+            return nil
+        }
+        if partitions.contains(trimmedPartition) {
+            return nil
+        }
+        partitions.append(trimmedPartition)
+        dict["Partitions"] = partitions
+        guard let updatedData = try? PropertyListSerialization.data(
+            fromPropertyList: dict,
+            format: .xml,
+            options: 0
+        ) else {
+            return nil
+        }
+        return encodeHex(updatedData)
+    }
+
+    /// 仅在用户显式交互触发时调用：确保精确白名单条目 `(gemini, antigravity)` 的
+    /// `kSecACLAuthorizationPartitionID` 与 `kSecACLAuthorizationDecrypt` 包含当前 App 自身签名身份，
+    /// 解决 agy 令牌每小时刷新后因 `apple-tool:` 分区不匹配导致的反复授权。
+    /// 若分区已包含当前 App，则完全不触碰 ACL，零额外弹窗。
+    @discardableResult
+    private static func ensurePartitionAuthorizationForCurrentApp(
+        service: String,
+        account: String
+    ) -> OSStatus {
+        guard Self.isAllowedTuple(service: service, account: account) else {
+            return errSecAuthFailed
+        }
+        guard let selfPartition = Self.currentProcessPartitionID() else {
+            return errSecSuccess
+        }
+
+        let refQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnRef as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var itemRef: CFTypeRef?
+        guard SecItemCopyMatching(refQuery as CFDictionary, &itemRef) == errSecSuccess,
+              let rawItem = itemRef else {
+            return errSecSuccess
+        }
+        let kcItem = rawItem as! SecKeychainItem
+
+        var access: SecAccess?
+        guard SecKeychainItemCopyAccess(kcItem, &access) == errSecSuccess,
+              let secAccess = access else {
+            return errSecSuccess
+        }
+
+        guard let partitionACLs = SecAccessCopyMatchingACLList(secAccess, kSecACLAuthorizationPartitionID) as? [SecACL],
+              let partitionACL = partitionACLs.first else {
+            return errSecSuccess
+        }
+
+        var partAppList: CFArray?
+        var partDesc: CFString?
+        var partPrompt = SecKeychainPromptSelector()
+        guard SecACLCopyContents(partitionACL, &partAppList, &partDesc, &partPrompt) == errSecSuccess,
+              let existingHex = partDesc as String?,
+              let updatedHex = Self.mergePartitionListHex(existingHex: existingHex, adding: selfPartition) else {
+            return errSecSuccess
+        }
+
+        guard SecACLSetContents(partitionACL, partAppList, updatedHex as CFString, partPrompt) == errSecSuccess else {
+            return errSecSuccess
+        }
+
+        // 同步把当前 App 加入 decrypt ACL（保留原有受信任应用如 /usr/bin/security，绝不设为 nil/所有应用）。
+        if let decryptACLs = SecAccessCopyMatchingACLList(secAccess, kSecACLAuthorizationDecrypt) as? [SecACL] {
+            var selfApp: SecTrustedApplication?
+            if SecTrustedApplicationCreateFromPath(nil, &selfApp) == errSecSuccess,
+               let trustedSelf = selfApp {
+                for acl in decryptACLs {
+                    var appList: CFArray?
+                    var desc: CFString?
+                    var prompt = SecKeychainPromptSelector()
+                    if SecACLCopyContents(acl, &appList, &desc, &prompt) == errSecSuccess,
+                       var apps = appList as? [SecTrustedApplication] {
+                        apps.append(trustedSelf)
+                        _ = SecACLSetContents(acl, apps as CFArray, desc ?? (service as CFString), prompt)
+                    }
+                }
+            }
+        }
+
+        let setStatus = SecKeychainItemSetAccess(kcItem, secAccess)
+        if setStatus == errSecUserCanceled {
+            return errSecUserCanceled
+        }
+        return errSecSuccess
     }
 
     public static func buildQuery(service: String, account: String) -> [String: Any] {
@@ -115,7 +282,14 @@ public struct SystemAgyKeychainReader: AgyKeychainReading, AgyKeychainWriting {
         let status: OSStatus
         if allowUserInteraction {
             status = KeychainInteractionGuard.withTemporaryUserInteraction {
-                SecItemCopyMatching(query as CFDictionary, &result)
+                let authStatus = Self.ensurePartitionAuthorizationForCurrentApp(
+                    service: service,
+                    account: account
+                )
+                if authStatus == errSecUserCanceled {
+                    return errSecUserCanceled
+                }
+                return SecItemCopyMatching(query as CFDictionary, &result)
             }
         } else {
             KeychainInteractionGuard.disableUserInteraction()

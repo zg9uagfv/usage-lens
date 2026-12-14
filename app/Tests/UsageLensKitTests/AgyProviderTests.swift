@@ -1310,4 +1310,53 @@ final class AgyProviderTests: XCTestCase {
         XCTAssertEqual(externalStore.readQueries.count, 1)
         XCTAssertEqual(transport.calls[3].headers["Authorization"], "Bearer \(fakeNewToken)")
     }
+
+    func testKeychainPartitionIDResolutionPrefersTeamIDOverCDHash() {
+        let hash = Data([0xf0, 0x22, 0x9a, 0x0b])
+        XCTAssertEqual(
+            SystemAgyKeychainReader.resolvePartitionID(teamIdentifier: "AB12CD34EF", cdHash: hash),
+            "teamid:AB12CD34EF"
+        )
+        XCTAssertEqual(
+            SystemAgyKeychainReader.resolvePartitionID(teamIdentifier: "not set", cdHash: hash),
+            "cdhash:f0229a0b"
+        )
+        XCTAssertEqual(
+            SystemAgyKeychainReader.resolvePartitionID(teamIdentifier: "   ", cdHash: hash),
+            "cdhash:f0229a0b"
+        )
+        XCTAssertNil(
+            SystemAgyKeychainReader.resolvePartitionID(teamIdentifier: nil, cdHash: Data())
+        )
+    }
+
+    func testMergePartitionListHexPreservesExistingAndIsIdempotent() throws {
+        let initialDict: [String: Any] = ["Partitions": ["apple-tool:"]]
+        let initialData = try PropertyListSerialization.data(fromPropertyList: initialDict, format: .xml, options: 0)
+        let initialHex = SystemAgyKeychainReader.encodeHex(initialData)
+
+        let mergedHex = try XCTUnwrap(
+            SystemAgyKeychainReader.mergePartitionListHex(existingHex: initialHex, adding: "cdhash:f0229a0b")
+        )
+        let mergedData = try XCTUnwrap(SystemAgyKeychainReader.decodeHex(mergedHex))
+        let mergedObj = try XCTUnwrap(
+            PropertyListSerialization.propertyList(from: mergedData, format: nil) as? [String: Any]
+        )
+        XCTAssertEqual(mergedObj["Partitions"] as? [String], ["apple-tool:", "cdhash:f0229a0b"])
+
+        // Idempotent: once partition is already present, return nil so no redundant Keychain ACL update prompt occurs
+        XCTAssertNil(
+            SystemAgyKeychainReader.mergePartitionListHex(existingHex: mergedHex, adding: "cdhash:f0229a0b")
+        )
+        XCTAssertNil(
+            SystemAgyKeychainReader.mergePartitionListHex(existingHex: mergedHex, adding: "apple-tool:")
+        )
+        // Reject malformed hex or empty partition
+        XCTAssertNil(
+            SystemAgyKeychainReader.mergePartitionListHex(existingHex: "not-hex!", adding: "cdhash:1234")
+        )
+        XCTAssertNil(
+            SystemAgyKeychainReader.mergePartitionListHex(existingHex: initialHex, adding: "   ")
+        )
+    }
 }
