@@ -48,8 +48,9 @@ public protocol AgyKeychainWriting: Sendable {
 /// 生产环境：通过 macOS 原生 Security.SecItemCopyMatching / SecItemUpdate 读写精确白名单元组
 /// `(service: "gemini", account: "antigravity")`。
 /// - 禁止枚举钥匙串、禁止放宽 ACL 到所有应用、禁止删除或新建条目（仅允许对已存在精确条目执行原位原子 `SecItemUpdate`）；
-/// - 默认启用 `SecKeychainSetUserInteractionAllowed(false)` 与 `LAContext(interactionNotAllowed: true)`，
-///   仅在用户显式触发交互授权读取时临时开启交互（并按需将本 App 的精确签名分区 `teamid:`/`cdhash:` 追加进 `ACLAuthorizationPartitionID` 以便后续静默接力），由外层有界超时与单飞门控兜底。
+/// - 默认启用 `SecKeychainSetUserInteractionAllowed(false)` 与 `LAContext(interactionNotAllowed: true)`；
+/// - 当外部条目属于 `apple-tool:` 分区（由 agy CLI / go-keyring 原生创建）且默认钥匙串已解锁时，通过系统原生 `/usr/bin/security find-generic-password` 受控静默接力读取，避免每小时令牌轮换或重打包后的反复弹窗；
+/// - 仅在静默路径均不可用且用户显式触发交互授权时，才临时开启交互兜底，并由外层有界超时与单飞门控保护。
 public struct SystemAgyKeychainReader: AgyKeychainReading, AgyKeychainWriting {
     public init() {}
 
@@ -117,6 +118,195 @@ public struct SystemAgyKeychainReader: AgyKeychainReading, AgyKeychainWriting {
         }
     }
 
+    /// 检查 macOS 钥匙串 `kSecACLAuthorizationPartitionID` 的 hex-encoded XML plist 是否包含指定分区（如 `apple-tool:`）。
+    internal static func partitionListContains(existingHex: String, partition: String) -> Bool {
+        let trimmedPartition = partition.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedPartition.isEmpty,
+              let plistData = decodeHex(existingHex),
+              let raw = try? PropertyListSerialization.propertyList(from: plistData, format: nil),
+              let dict = raw as? [String: Any],
+              let partitions = dict["Partitions"] as? [String] else {
+            return false
+        }
+        return partitions.contains(trimmedPartition)
+    }
+
+    internal static func mapSecurityCLIReadResult(exitCode: Int32, stdout: Data) -> AgyKeychainReadResult {
+        switch exitCode {
+        case 0:
+            guard let raw = String(data: stdout, encoding: .utf8) else {
+                return .unreadable
+            }
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                return .unreadable
+            }
+            return .payload(trimmed)
+        case 44:
+            return .missing
+        case 36, 51, 128:
+            return .denied
+        default:
+            return .nonzero
+        }
+    }
+
+    /// 只读检查精确白名单条目是否满足安全静默 `apple-tool:` 接力前置条件：
+    /// 1. 仅匹配精确白名单 `(gemini, antigravity)` 且强制非交互 `LAContext`；
+    /// 2. 条目所在实际钥匙串处于解锁状态（绝不在锁定时拉起 `/usr/bin/security`）；
+    /// 3. `kSecACLAuthorizationPartitionID` 包含 `apple-tool:`；
+    /// 4. `kSecACLAuthorizationDecrypt` 存在无需每次询问密码且允许受信任应用的条目。
+    /// 全程不读取密文、不修改 ACL，零弹窗。
+    private static func itemCanSilentRelayViaAppleTool(service: String, account: String) -> Bool {
+        guard Self.isAllowedTuple(service: service, account: account) else {
+            return false
+        }
+        let refQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnRef as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+            kSecUseAuthenticationContext as String: KeychainInteractionGuard.nonInteractiveContext(),
+        ]
+        var itemRef: CFTypeRef?
+        guard SecItemCopyMatching(refQuery as CFDictionary, &itemRef) == errSecSuccess,
+              let rawItem = itemRef,
+              CFGetTypeID(rawItem) == SecKeychainItemGetTypeID() else {
+            return false
+        }
+        let kcItem = rawItem as! SecKeychainItem
+
+        // 检查条目所在实际钥匙串是否已解锁（而非仅检查默认钥匙串）。
+        var itemKeychain: SecKeychain?
+        var kcStatus: SecKeychainStatus = 0
+        guard SecKeychainItemCopyKeychain(kcItem, &itemKeychain) == errSecSuccess,
+              let actualKeychain = itemKeychain,
+              SecKeychainGetStatus(actualKeychain, &kcStatus) == errSecSuccess,
+              (kcStatus & UInt32(kSecUnlockStateStatus)) != 0 else {
+            return false
+        }
+
+        var access: SecAccess?
+        guard SecKeychainItemCopyAccess(kcItem, &access) == errSecSuccess,
+              let secAccess = access,
+              let partitionACLs = SecAccessCopyMatchingACLList(secAccess, kSecACLAuthorizationPartitionID) as? [SecACL],
+              let partitionACL = partitionACLs.first else {
+            return false
+        }
+        var partAppList: CFArray?
+        var partDesc: CFString?
+        var partPrompt = SecKeychainPromptSelector()
+        guard SecACLCopyContents(partitionACL, &partAppList, &partDesc, &partPrompt) == errSecSuccess,
+              let existingHex = partDesc as String?,
+              Self.partitionListContains(existingHex: existingHex, partition: "apple-tool:") else {
+            return false
+        }
+
+        // 确保 decrypt ACL 允许受信任应用无密码提示解密（排除“每次都询问钥匙串密码”或空信任列表）。
+        guard let decryptACLs = SecAccessCopyMatchingACLList(secAccess, kSecACLAuthorizationDecrypt) as? [SecACL] else {
+            return false
+        }
+        let hasSilentDecryptACL = decryptACLs.contains { acl in
+            var appList: CFArray?
+            var desc: CFString?
+            var prompt = SecKeychainPromptSelector()
+            guard SecACLCopyContents(acl, &appList, &desc, &prompt) == errSecSuccess else {
+                return false
+            }
+            guard prompt.rawValue == 0 else {
+                return false
+            }
+            if appList == nil {
+                return true
+            }
+            return !(appList as? [SecTrustedApplication] ?? []).isEmpty
+        }
+        return hasSilentDecryptACL
+    }
+
+    /// 受控静默接力：当 `(gemini, antigravity)` 由 agy（`/usr/bin/security`）创建且处于 `apple-tool:` 分区、
+    /// 所在钥匙串已解锁且 decrypt ACL 允许无提示解密时，通过系统原生 `/usr/bin/security find-generic-password` 静默读取最新轮换令牌。
+    /// 绝不修改外部 ACL、绝不打印/落盘密文、受严格超时（< 外层 2.0s 超时）与进程回收约束。
+    private static func readViaAppleToolSecurity(
+        service: String,
+        account: String,
+        timeoutSeconds: TimeInterval = 1.5
+    ) -> AgyKeychainReadResult {
+        guard Self.isAllowedTuple(service: service, account: account) else {
+            return .denied
+        }
+        guard Self.itemCanSilentRelayViaAppleTool(service: service, account: account) else {
+            return .denied
+        }
+
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/security")
+        process.arguments = ["find-generic-password", "-s", service, "-a", account, "-w"]
+        process.standardInput = FileHandle.nullDevice
+
+        let stdoutPipe = Pipe()
+        let stderrPipe = Pipe()
+        process.standardOutput = stdoutPipe
+        process.standardError = stderrPipe
+        let stdoutHandle = stdoutPipe.fileHandleForReading
+        let stderrHandle = stderrPipe.fileHandleForReading
+
+        let done = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in
+            done.signal()
+        }
+
+        do {
+            try process.run()
+        } catch {
+            return .nonzero
+        }
+
+        final class LockedDataBox: @unchecked Sendable {
+            private let lock = NSLock()
+            var data = Data()
+            func set(_ newData: Data) {
+                lock.withLock { data = newData }
+            }
+            func get() -> Data {
+                lock.withLock { data }
+            }
+        }
+
+        let stdoutBox = LockedDataBox()
+        let drainGroup = DispatchGroup()
+        drainGroup.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            stdoutBox.set((try? stdoutHandle.readToEnd()) ?? Data())
+            drainGroup.leave()
+        }
+        drainGroup.enter()
+        DispatchQueue.global(qos: .utility).async {
+            _ = try? stderrHandle.readToEnd()
+            drainGroup.leave()
+        }
+
+        let waitResult = done.wait(timeout: .now() + max(0.2, timeoutSeconds))
+        if waitResult == .timedOut {
+            process.terminate()
+            if done.wait(timeout: .now() + 0.25) == .timedOut, process.isRunning {
+                let pid = process.processIdentifier
+                if pid > 0 {
+                    _ = kill(pid, SIGKILL)
+                    _ = done.wait(timeout: .now() + 0.15)
+                }
+            }
+            return .timeout
+        }
+
+        _ = drainGroup.wait(timeout: .now() + 0.5)
+        return Self.mapSecurityCLIReadResult(
+            exitCode: process.terminationStatus,
+            stdout: stdoutBox.get()
+        )
+    }
+
     /// 合并 macOS 钥匙串 `kSecACLAuthorizationPartitionID` 的 hex-encoded XML plist：
     /// - 保留已有分区（如 `apple-tool:`）顺序不变；
     /// - 若目标分区已存在，返回 `nil`（调用方无需修改 ACL，避免多余授权弹窗）；
@@ -143,85 +333,6 @@ public struct SystemAgyKeychainReader: AgyKeychainReading, AgyKeychainWriting {
             return nil
         }
         return encodeHex(updatedData)
-    }
-
-    /// 仅在用户显式交互触发时调用：确保精确白名单条目 `(gemini, antigravity)` 的
-    /// `kSecACLAuthorizationPartitionID` 与 `kSecACLAuthorizationDecrypt` 包含当前 App 自身签名身份，
-    /// 解决 agy 令牌每小时刷新后因 `apple-tool:` 分区不匹配导致的反复授权。
-    /// 若分区已包含当前 App，则完全不触碰 ACL，零额外弹窗。
-    @discardableResult
-    private static func ensurePartitionAuthorizationForCurrentApp(
-        service: String,
-        account: String
-    ) -> OSStatus {
-        guard Self.isAllowedTuple(service: service, account: account) else {
-            return errSecAuthFailed
-        }
-        guard let selfPartition = Self.currentProcessPartitionID() else {
-            return errSecSuccess
-        }
-
-        let refQuery: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecReturnRef as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
-        var itemRef: CFTypeRef?
-        guard SecItemCopyMatching(refQuery as CFDictionary, &itemRef) == errSecSuccess,
-              let rawItem = itemRef else {
-            return errSecSuccess
-        }
-        let kcItem = rawItem as! SecKeychainItem
-
-        var access: SecAccess?
-        guard SecKeychainItemCopyAccess(kcItem, &access) == errSecSuccess,
-              let secAccess = access else {
-            return errSecSuccess
-        }
-
-        guard let partitionACLs = SecAccessCopyMatchingACLList(secAccess, kSecACLAuthorizationPartitionID) as? [SecACL],
-              let partitionACL = partitionACLs.first else {
-            return errSecSuccess
-        }
-
-        var partAppList: CFArray?
-        var partDesc: CFString?
-        var partPrompt = SecKeychainPromptSelector()
-        guard SecACLCopyContents(partitionACL, &partAppList, &partDesc, &partPrompt) == errSecSuccess,
-              let existingHex = partDesc as String?,
-              let updatedHex = Self.mergePartitionListHex(existingHex: existingHex, adding: selfPartition) else {
-            return errSecSuccess
-        }
-
-        guard SecACLSetContents(partitionACL, partAppList, updatedHex as CFString, partPrompt) == errSecSuccess else {
-            return errSecSuccess
-        }
-
-        // 同步把当前 App 加入 decrypt ACL（保留原有受信任应用如 /usr/bin/security，绝不设为 nil/所有应用）。
-        if let decryptACLs = SecAccessCopyMatchingACLList(secAccess, kSecACLAuthorizationDecrypt) as? [SecACL] {
-            var selfApp: SecTrustedApplication?
-            if SecTrustedApplicationCreateFromPath(nil, &selfApp) == errSecSuccess,
-               let trustedSelf = selfApp {
-                for acl in decryptACLs {
-                    var appList: CFArray?
-                    var desc: CFString?
-                    var prompt = SecKeychainPromptSelector()
-                    if SecACLCopyContents(acl, &appList, &desc, &prompt) == errSecSuccess,
-                       var apps = appList as? [SecTrustedApplication] {
-                        apps.append(trustedSelf)
-                        _ = SecACLSetContents(acl, apps as CFArray, desc ?? (service as CFString), prompt)
-                    }
-                }
-            }
-        }
-
-        let setStatus = SecKeychainItemSetAccess(kcItem, secAccess)
-        if setStatus == errSecUserCanceled {
-            return errSecUserCanceled
-        }
-        return errSecSuccess
     }
 
     public static func buildQuery(service: String, account: String) -> [String: Any] {
@@ -273,31 +384,64 @@ public struct SystemAgyKeychainReader: AgyKeychainReading, AgyKeychainWriting {
         guard Self.isAllowedTuple(service: service, account: account) else {
             return .denied
         }
-        let query = Self.buildQuery(
+
+        // 1. 优先非交互式原生读取（零弹窗、无子进程开销）。
+        KeychainInteractionGuard.disableUserInteraction()
+        let silentQuery = Self.buildQuery(
             service: service,
             account: account,
-            allowUserInteraction: allowUserInteraction
+            allowUserInteraction: false
         )
-        var result: CFTypeRef?
-        let status: OSStatus
-        if allowUserInteraction {
-            status = KeychainInteractionGuard.withTemporaryUserInteraction {
-                let authStatus = Self.ensurePartitionAuthorizationForCurrentApp(
-                    service: service,
-                    account: account
-                )
-                if authStatus == errSecUserCanceled {
-                    return errSecUserCanceled
-                }
-                return SecItemCopyMatching(query as CFDictionary, &result)
+        var silentResult: CFTypeRef?
+        let silentStatus = SecItemCopyMatching(silentQuery as CFDictionary, &silentResult)
+        if silentStatus == errSecSuccess {
+            guard let data = silentResult as? Data,
+                  let text = String(data: data, encoding: .utf8),
+                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return .unreadable
             }
-        } else {
-            KeychainInteractionGuard.disableUserInteraction()
-            status = SecItemCopyMatching(query as CFDictionary, &result)
+            return .payload(text)
+        }
+        if silentStatus == errSecItemNotFound {
+            return .missing
+        }
+
+        // 2. 若本机条目位于 `apple-tool:` 分区（agy CLI / go-keyring 原生创建）且默认钥匙串已解锁，
+        //    使用受控 `/usr/bin/security` 静默接力读取，彻底避免每小时令牌轮换或重打包后的反复弹窗。
+        if silentStatus == errSecInteractionNotAllowed || silentStatus == errSecAuthFailed {
+            let relayResult = Self.readViaAppleToolSecurity(service: service, account: account)
+            switch relayResult {
+            case .payload, .missing, .unreadable:
+                return relayResult
+            case .denied, .timeout, .nonzero:
+                if !allowUserInteraction {
+                    return relayResult
+                }
+            }
+        } else if silentStatus == errSecUserCanceled {
+            if !allowUserInteraction {
+                return .denied
+            }
+        } else if !allowUserInteraction {
+            return .nonzero
+        }
+
+        // 3. 仅当用户显式触发交互授权且静默路径均不可用时，才临时开启系统交互授权兜底。
+        guard allowUserInteraction else {
+            return .denied
+        }
+        let interactiveQuery = Self.buildQuery(
+            service: service,
+            account: account,
+            allowUserInteraction: true
+        )
+        var interactiveResult: CFTypeRef?
+        let status = KeychainInteractionGuard.withTemporaryUserInteraction {
+            SecItemCopyMatching(interactiveQuery as CFDictionary, &interactiveResult)
         }
         switch status {
         case errSecSuccess:
-            guard let data = result as? Data,
+            guard let data = interactiveResult as? Data,
                   let text = String(data: data, encoding: .utf8),
                   !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 return .unreadable

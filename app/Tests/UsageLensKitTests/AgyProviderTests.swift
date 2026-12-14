@@ -1359,4 +1359,61 @@ final class AgyProviderTests: XCTestCase {
             SystemAgyKeychainReader.mergePartitionListHex(existingHex: initialHex, adding: "   ")
         )
     }
+
+    func testPartitionListContainsDetectsAppleToolPartitionSafely() throws {
+        let appleToolDict: [String: Any] = ["Partitions": ["apple-tool:"]]
+        let appleToolData = try PropertyListSerialization.data(fromPropertyList: appleToolDict, format: .xml, options: 0)
+        let appleToolHex = SystemAgyKeychainReader.encodeHex(appleToolData)
+
+        XCTAssertTrue(
+            SystemAgyKeychainReader.partitionListContains(existingHex: appleToolHex, partition: "apple-tool:")
+        )
+        XCTAssertFalse(
+            SystemAgyKeychainReader.partitionListContains(existingHex: appleToolHex, partition: "teamid:ABC123")
+        )
+        XCTAssertFalse(
+            SystemAgyKeychainReader.partitionListContains(existingHex: appleToolHex, partition: "   ")
+        )
+        XCTAssertFalse(
+            SystemAgyKeychainReader.partitionListContains(existingHex: "not-hex!", partition: "apple-tool:")
+        )
+    }
+
+    func testMapSecurityCLIReadResultHandlesAllOutcomes() {
+        XCTAssertEqual(
+            SystemAgyKeychainReader.mapSecurityCLIReadResult(
+                exitCode: 0,
+                stdout: Data("{\"access_token\":\"tok\"}\n".utf8)
+            ),
+            .payload("{\"access_token\":\"tok\"}")
+        )
+        XCTAssertEqual(
+            SystemAgyKeychainReader.mapSecurityCLIReadResult(exitCode: 0, stdout: Data("   \n".utf8)),
+            .unreadable
+        )
+        XCTAssertEqual(
+            SystemAgyKeychainReader.mapSecurityCLIReadResult(exitCode: 0, stdout: Data([0xff, 0xfe])),
+            .unreadable
+        )
+        XCTAssertEqual(
+            SystemAgyKeychainReader.mapSecurityCLIReadResult(exitCode: 44, stdout: Data()),
+            .missing
+        )
+        XCTAssertEqual(
+            SystemAgyKeychainReader.mapSecurityCLIReadResult(exitCode: 36, stdout: Data()),
+            .denied
+        )
+        XCTAssertEqual(
+            SystemAgyKeychainReader.mapSecurityCLIReadResult(exitCode: 51, stdout: Data()),
+            .denied
+        )
+        XCTAssertEqual(
+            SystemAgyKeychainReader.mapSecurityCLIReadResult(exitCode: 128, stdout: Data()),
+            .denied
+        )
+        XCTAssertEqual(
+            SystemAgyKeychainReader.mapSecurityCLIReadResult(exitCode: 1, stdout: Data()),
+            .nonzero
+        )
+    }
 }
