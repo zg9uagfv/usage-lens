@@ -10,6 +10,11 @@ on:
         description: "Existing Git tag to package and publish (e.g. v0.2.0)"
         required: true
         type: string
+      skip_tests:
+        description: "Skip swift test (for republishing historical tags only)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -44,6 +49,7 @@ jobs:
           ref: ${{ steps.meta.outputs.tag }}
 
       - name: Run Swift tests
+        if: ${{ !inputs.skip_tests }}
         run: swift test --package-path app
 
       - name: Build UsageLens.app and DMG

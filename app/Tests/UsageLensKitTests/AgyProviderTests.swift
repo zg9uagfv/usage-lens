@@ -966,22 +966,21 @@ final class AgyProviderTests: XCTestCase {
             clientID: fakeClientID
         )
         let store = InMemoryAgyKeychainStore(initialPayload: initialPayload)
-        let transport = MockNativeHTTPTransport(
-            responses:
-                // 1. First probe (reads Keychain)
-                quotaSuccessResponses()
-                // 2. Second probe 60s later (hits cache)
-                + quotaSuccessResponses()
-                // 3. Third probe past expiry (proactive refresh + write-back + cache update)
-                + [jsonResponse(["access_token": fakeNewToken, "expires_in": 3600], url: AgyNativeProbe.oauthTokenURL)]
-                + quotaSuccessResponses()
-                // 4. Fourth probe 60s later (uses updated cached token, zero Keychain reads/writes)
-                + quotaSuccessResponses()
-                // 5. Fifth probe gets HTTP 403 -> evicts cache
-                + [jsonResponse(["error": "forbidden"], url: AgyNativeProbe.loadCodeAssistURL, status: 403)]
-                // 6. Sixth probe re-reads Keychain after eviction
-                + quotaSuccessResponses()
-        )
+        var responses: [Result<NativeHTTPResponse, Error>] = []
+        // 1. First probe (reads Keychain)
+        responses.append(contentsOf: quotaSuccessResponses())
+        // 2. Second probe 60s later (hits cache)
+        responses.append(contentsOf: quotaSuccessResponses())
+        // 3. Third probe past expiry (proactive refresh + write-back + cache update)
+        responses.append(jsonResponse(["access_token": fakeNewToken, "expires_in": 3600], url: AgyNativeProbe.oauthTokenURL))
+        responses.append(contentsOf: quotaSuccessResponses())
+        // 4. Fourth probe 60s later (uses updated cached token, zero Keychain reads/writes)
+        responses.append(contentsOf: quotaSuccessResponses())
+        // 5. Fifth probe gets HTTP 403 -> evicts cache
+        responses.append(jsonResponse(["error": "forbidden"], url: AgyNativeProbe.loadCodeAssistURL, status: 403))
+        // 6. Sixth probe re-reads Keychain after eviction
+        responses.append(contentsOf: quotaSuccessResponses())
+        let transport = MockNativeHTTPTransport(responses: responses)
 
         let probe = AgyNativeProbe(transport: transport, keychain: store, realUserHomeOverride: tempHome)
         let env = ["HOME": tempHome.path]
