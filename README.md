@@ -4,7 +4,7 @@
 
 **把 AI 编程工具的用量状态，放进 macOS 菜单栏。**
 
-Codex · AGY（Antigravity） · Gemini · OpenCode · DeepSeek · 三种外观主题 · 原生 Swift 探针
+Codex · AGY（Antigravity） · Gemini · OpenCode · DeepSeek · 中英双语 · 三种外观主题 · 原生 Swift 探针
 
 </div>
 
@@ -16,19 +16,23 @@ Codex · AGY（Antigravity） · Gemini · OpenCode · DeepSeek · 三种外观�
   <img src="docs/screenshots/system.png" width="260" alt="跟随系统主题下的 UsageLens 面板">
 </p>
 
-<p align="center"><sub>科技感 · 二次元 · 跟随系统。截图使用演示数据，不包含真实账号或用量。</sub></p>
+<p align="center"><sub>科技感 · 二次元 · 跟随系统（默认对账号邮箱脱敏显示，底部展示精确更新时间）。截图使用演示数据，不包含真实账号或用量。</sub></p>
 
 <p align="center">
-  <img src="docs/screenshots/deepseek.png" width="300" alt="DeepSeek 余额和本地花费估算">
+  <img src="docs/screenshots/agy.png" width="260" alt="AGY 实时 5 小时与 7 天配额窗口与今日 tokens">
+  &nbsp;&nbsp;
+  <img src="docs/screenshots/en.png" width="260" alt="English bilingual UI under Tech theme">
+  &nbsp;&nbsp;
+  <img src="docs/screenshots/deepseek.png" width="260" alt="DeepSeek 余额和本地花费估算">
 </p>
 
-<p align="center"><sub>DeepSeek 标签页：余额来自官方接口，今日与近 7 天花费为本地估算。</sub></p>
+<p align="center"><sub>AGY 实时配额与今日 tokens · 英文界面（支持中英双语切换） · DeepSeek 官方余额与本地花费估算。</sub></p>
 
 ## 这个项目做什么
 
 UsageLens 是一个原生 Swift / SwiftUI macOS 菜单栏用量看板。它在进程内直接通过原生 Swift 探针读取本机 AI 编程工具的登录态与会话日志，并按需向对应官方接口查询实时配额或余额，把配额窗口、重置倒计时、今日 tokens、余额和花费估算集中展示在一个小面板中。
 
-菜单栏图标是一双会眨眼的眼睛。点击后可以切换已启用的模型厂商、手动刷新数据，也可以通过右下角齿轮按钮打开配置页更换主题、管理显示的厂商、查看各厂商使用说明或开启「登录后启动」。
+菜单栏图标是一双会眨眼的眼睛。点击后可以切换已启用的模型厂商、手动刷新数据（底部显示 `HH:mm:ss` 精确更新时间与刷新确认反馈），也可以通过右下角齿轮按钮打开配置页更换主题、切换中英双语、管理显示的厂商、查看各厂商使用说明或开启「登录后启动」。面板会根据显示器物理尺寸自动校准缩放与字号，避免在不同分辨率屏幕下溢出边缘。
 
 ## 如何使用（首次使用三步）
 
@@ -73,6 +77,20 @@ UsageLens 是一个原生 Swift / SwiftUI macOS 菜单栏用量看板。它在�
 
 ## 安装、构建与运行
 
+### 方式一：下载 Release DMG 安装（推荐）
+
+前往本仓库的 [Releases 页面](https://github.com/zg9uagfv/usage-lens/releases) 下载最新 `UsageLens-<version>-arm64.dmg`（Apple Silicon，需要 macOS 14 或更新版本）：
+
+1. 双击打开 DMG，将 `UsageLens.app` 拖入 `Applications` 文件夹；
+2. 如为未经过 Apple Developer ID 公证的自签名版本，首次打开被系统拦截时，可在「系统设置 → 隐私与安全性」点击 **仍要打开**，或在终端执行：
+
+```bash
+xattr -cr /Applications/UsageLens.app
+open /Applications/UsageLens.app
+```
+
+### 方式二：从源码构建
+
 需要 macOS 14 或更新版本，以及 Swift 5.9+ 工具链。
 
 ```bash
@@ -82,6 +100,7 @@ cd usage-lens
 open app/dist/UsageLens.app
 ```
 
+- **证书优先签名**：`app/Scripts/build-app.sh` 会自动按 `USAGE_LENS_CODESIGN_IDENTITY` → `Developer ID Application` → `Apple Development` → `UsageLens Local Signing` → `ad-hoc (-)` 顺序签名，在有稳定签名证书时重打包不会丢失 App 自有钥匙串权限。
 - **原生 Swift 运行时**：UsageLens 在应用进程内直接执行原生 Swift 探针，**日常运行不依赖 Python、不依赖仓库中的 `probes/` 目录，也不需要设置 `USAGE_LENS_ROOT`**；可将构建生成的 `app/dist/UsageLens.app` 直接移到 `/Applications` 或其他目录独立运行。
 - 仓库中的 `probes/*.py` 与 `tests/test_*.py` 作为参考实现与隔离兼容测试保留；`app/Scripts/build-app.sh` 当前仍会复制 `probes/*.py` 到 bundle 资源目录，但 App 原生运行时不会启动 `python3` 子进程执行它们。
 
@@ -96,11 +115,11 @@ swift test --package-path app
 
 ## 隐私与数据口径
 
-- **本地数据与官方请求边界**：会话日志仅在本机读取；UsageLens 不提供云同步或第三方遥测。各原生探针仅在具备对应凭据时向对应厂商官方 HTTPS 端点发起认证刷新、配额或余额查询，且严格拒绝跟随 HTTP 3xx 重定向。
-- **凭据存储与读写说明**：
+- **本地数据与官方请求边界**：会话日志仅在本机读取；UsageLens 不提供云同步或第三方遥测。各原生探针仅在具备对应凭据时向对应厂商官方 HTTPS 端点发起认证刷新、配额或余额查询，且严格拒绝跟随 HTTP 3xx 重定向。界面默认对账号邮箱进行脱敏展示（如 `*****@example.com`）。
+- **凭据存储与零弹窗静默接力**：
   - DeepSeek API Key 与 Gemini 可选手动覆盖账号仅在验证成功后保存至 macOS 登录钥匙串，界面以掩码展示，不回填明文；
   - Gemini CLI（`~/.gemini/oauth_creds.json`）采用只读复用（仅在内存中按需刷新访问令牌，零写盘）；
-  - AGY 仅访问精确钥匙串条目 `(service="gemini", account="antigravity")`，当访问令牌过期并通过官方 `https://oauth2.googleapis.com/token` 验证刷新成功时，会以原位原子 `SecItemUpdate` 安全回写更新后的凭据，不枚举钥匙串、不扩大 ACL，也不修改本地 `auth.json`。
+  - AGY 仅访问精确白名单条目 `(service="gemini", account="antigravity")`，首次读取后密文镜像至 App 自有钥匙串条目 `dev.usage-lens.agy / oauth-account`；后台轮询全程禁用交互式密码弹窗，并在 `agy` 每小时轮换令牌且钥匙串已解锁时，对属于 `apple-tool:` 分区的条目通过系统原生 `/usr/bin/security` 受控静默接力读取，不修改外部 ACL、不枚举钥匙串、不打印或落盘密文。
 - **数据口径**：没有数据时显示「无数据」或「未知」，不伪装成 `0`；刷新失败时在适用情况下保留上次成功值并标明状态；DeepSeek 的本地花费估算会标明来源，不等同于官方账单；OpenCode 当前为预留标签，原生用量探针尚未接入。
 
 ## 项目结构
