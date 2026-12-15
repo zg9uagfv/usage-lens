@@ -1,0 +1,108 @@
+name: Release macOS DMG
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing Git tag to package and publish (e.g. v0.2.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release-dmg:
+    runs-on: macos-15
+    steps:
+      - name: Resolve release tag
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG="$REF_NAME"
+          fi
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid release tag: $TAG" >&2
+            exit 1
+          fi
+          VERSION="${TAG#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.meta.outputs.tag }}
+
+      - name: Run Swift tests
+        run: swift test --package-path app
+
+      - name: Build UsageLens.app and DMG
+        id: package
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          if [[ -x "./app/Scripts/build-dmg.sh" ]]; then
+            DMG_PATH="$(./app/Scripts/build-dmg.sh "$VERSION")"
+          else
+            ./app/Scripts/build-app.sh release
+            ARCH="$(uname -m)"
+            DMG_NAME="UsageLens-${VERSION}-${ARCH}.dmg"
+            DMG_PATH="$(pwd)/app/dist/${DMG_NAME}"
+            STAGING="$(mktemp -d "${TMPDIR:-/tmp}/usage-lens-dmg.XXXXXX")"
+            trap 'rm -rf "$STAGING"' EXIT
+            ditto app/dist/UsageLens.app "$STAGING/UsageLens.app"
+            ln -s /Applications "$STAGING/Applications"
+            rm -f "$DMG_PATH" "${DMG_PATH}.sha256"
+            /usr/bin/hdiutil create -volname "UsageLens ${VERSION}" -srcfolder "$STAGING" -ov -format UDZO "$DMG_PATH"
+            /usr/bin/hdiutil verify "$DMG_PATH"
+            (cd app/dist && /usr/bin/shasum -a 256 "$DMG_NAME" > "${DMG_NAME}.sha256")
+          fi
+          SHA_PATH="${DMG_PATH}.sha256"
+          SHA_LINE="$(cat "$SHA_PATH")"
+          echo "dmg_path=$DMG_PATH" >> "$GITHUB_OUTPUT"
+          echo "sha_path=$SHA_PATH" >> "$GITHUB_OUTPUT"
+          echo "sha_line=$SHA_LINE" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release with DMG assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          DMG_PATH: ${{ steps.package.outputs.dmg_path }}
+          SHA_PATH: ${{ steps.package.outputs.sha_path }}
+          SHA_LINE: ${{ steps.package.outputs.sha_line }}
+        run: |
+          DMG_NAME="$(basename "$DMG_PATH")"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$DMG_PATH" "$SHA_PATH" --clobber
+          else
+            NOTES_FILE="$(mktemp)"
+            printf '%s\n' \
+              "### Installation (macOS 14+, Apple Silicon)" \
+              "1. Download \`${DMG_NAME}\`, open it, and drag \`UsageLens.app\` into \`Applications\`." \
+              "2. If macOS Gatekeeper blocks the first launch (unsigned/ad-hoc build without Apple Developer ID notarization), allow it in **System Settings → Privacy & Security → Open Anyway**, or run:" \
+              '   ```bash' \
+              '   xattr -cr /Applications/UsageLens.app' \
+              '   open /Applications/UsageLens.app' \
+              '   ```' \
+              "" \
+              "### Checksum (SHA-256)" \
+              '```text' \
+              "$SHA_LINE" \
+              '```' \
+              > "$NOTES_FILE"
+            gh release create "$TAG" "$DMG_PATH" "$SHA_PATH" \
+              --title "UsageLens $TAG" \
+              --notes-file "$NOTES_FILE" \
+              --generate-notes
+            rm -f "$NOTES_FILE"
+          fi
